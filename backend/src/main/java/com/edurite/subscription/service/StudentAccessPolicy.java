@@ -10,7 +10,8 @@ public final class StudentAccessPolicy {
     public record RouteRule(String path, String section, Feature feature) {}
     private static final AntPathMatcher MATCHER = new AntPathMatcher();
     public static final List<ApiRule> API = List.of(
-        new ApiRule("POST", "/student/career-roadmaps/study-plans", Feature.CAREER_ROADMAP_ADVANCED, true),
+        // StudyPlanService reserves only after learner-scoped idempotency validation.
+        new ApiRule("POST", "/student/career-roadmaps/study-plans", Feature.CAREER_ROADMAP_ADVANCED, false),
         new ApiRule("*", "/student/career-roadmaps/study-plans/**", Feature.CAREER_ROADMAP_ADVANCED, false),
         new ApiRule("*", "/student/career-roadmaps/selection", Feature.CAREER_ROADMAP_PERSONALISED, false),
         new ApiRule("*", "/student/career-roadmaps/selection/**", Feature.CAREER_ROADMAP_PERSONALISED, false),
@@ -40,14 +41,17 @@ public final class StudentAccessPolicy {
         new ApiRule("GET", "/ai/career-advice/me", Feature.PERSONALISED_CAREER_RECOMMENDATIONS, true),
         // Research jobs reserve/finish one credit themselves, after cross-instance deduplication.
         new ApiRule("*", "/ai/career-research", Feature.PERSONALISED_CAREER_RECOMMENDATIONS, false),
+        new ApiRule("*", "/ai/career-research/**", Feature.PERSONALISED_CAREER_RECOMMENDATIONS, false),
         new ApiRule("POST", "/ai/analyse-university-sources", Feature.ADVANCED_MATCHING, true),
         new ApiRule("GET", "/ai/dashboard-summary", Feature.PROGRESS_ADVANCED, true),
         new ApiRule("GET", "/ai/gemini-health", Feature.AI_SUPPORT, true),
-        new ApiRule("POST", "/student/tutor/ask", Feature.AI_SUPPORT, true),
+        new ApiRule("*", "/student/tutor/**", Feature.AI_SUPPORT, false),
         new ApiRule("*", "/student/learning-centre/recommended", Feature.LEARNING_RESOURCES_FULL, false),
         new ApiRule("*", "/learning-centre/recommended", Feature.LEARNING_RESOURCES_FULL, false)
     );
     public static final List<RouteRule> ROUTES = List.of(
+        new RouteRule("/student/tutor", null, Feature.AI_SUPPORT),
+        new RouteRule("/student/learning", "tutor", Feature.AI_SUPPORT),
         new RouteRule("/student/ai-guidance", null, Feature.PERSONALISED_CAREER_RECOMMENDATIONS),
         new RouteRule("/student/career-explorer", "career-path", Feature.CAREER_ROADMAP_PERSONALISED),
         new RouteRule("/student/career-explorer", "learning-path", Feature.CAREER_ROADMAP_PERSONALISED),

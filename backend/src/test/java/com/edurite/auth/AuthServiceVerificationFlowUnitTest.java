@@ -318,6 +318,45 @@ class AuthServiceVerificationFlowUnitTest {
     }
 
     @Test
+    void failedOptionalRewardsCannotRollbackSuccessfulLogin() {
+        String email = "student@login.com";
+        String phone = "+26770000010";
+        User user = activeStudent(email, phone);
+
+        when(userRepository.findByEmailIgnoreCase(email)).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("StrongPass@123", "encoded-password")).thenReturn(true);
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(companyProfileRepository.findByUserId(user.getId())).thenReturn(Optional.empty());
+        when(studentProfileRepository.findByUserId(user.getId())).thenReturn(Optional.empty());
+        when(jwtService.generateAccessToken(eq(user), any(), eq(null), eq("BASIC"))).thenReturn("access-token");
+        when(jwtService.generateRefreshToken(user)).thenReturn("refresh-token");
+        when(jwtService.accessTokenExpirationSeconds()).thenReturn(3600L);
+
+        var inLoginTransaction = new java.util.concurrent.atomic.AtomicBoolean(false);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            inLoginTransaction.set(true);
+            try {
+                org.springframework.transaction.support.TransactionCallback<?> callback = invocation.getArgument(0);
+                return callback.doInTransaction(new org.springframework.transaction.support.SimpleTransactionStatus());
+            } finally { inLoginTransaction.set(false); }
+        }).when(transactionTemplate).execute(any());
+        org.mockito.Mockito.doAnswer(invocation -> {
+            assertThat(inLoginTransaction.get()).as("Rewards must execute after the login transaction commits").isFalse();
+            throw new org.springframework.dao.DataAccessResourceFailureException("Reward store unavailable");
+        }).when(gamificationService).awardLoginPoints(user);
+
+        AuthResponse response = authService.login(new com.edurite.auth.dto.LoginRequest(email, "StrongPass@123"));
+
+        assertThat(response.accessToken()).isEqualTo("access-token");
+        assertThat(response.refreshToken()).isEqualTo("refresh-token");
+        verify(otpService, never()).sendVerificationOtp(anyString());
+        verify(otpService, never()).sendPasswordResetOtp(anyString());
+        verify(passwordEncoder).matches("StrongPass@123", "encoded-password");
+        verify(passwordEncoder, never()).encode("StrongPass@123");
+        verify(gamificationService, times(1)).awardLoginPoints(user);
+    }
+
+    @Test
     void ownerOverrideLoginAlwaysReturnsPremiumPlanType() {
         String email = "arnoldmadaz@gmail.com";
         String phone = "+26770000999";

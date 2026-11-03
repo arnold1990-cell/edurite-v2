@@ -60,12 +60,8 @@ export const studentSections = [
         "career-explorer?section=discover"
       ],
       [
-        "Career Guidance",
-        "career-guidance"
-      ],
-      [
         "Career Match",
-        "career-match"
+        "career-explorer?section=matches"
       ],
       [
         "Career Path",
@@ -126,6 +122,7 @@ export const studentSections = [
       ]
     ]
   },
+  { to: '/student/tutor', label: 'EduRite Tutor', paths: ['tutor', 'ai-tutor'], links: [] },
   {
     "to": "/student/funding",
     "label": "Bursaries & Funding",
@@ -175,7 +172,6 @@ export const studentSections = [
     "label": "Learning Resources",
     "paths": [
       "learning",
-      "ai-tutor",
       "learning-centre",
       "interview-prep"
     ],
@@ -183,10 +179,6 @@ export const studentSections = [
       [
         "Overview",
         "learning?section=overview"
-      ],
-      [
-        "EduRite Tutor",
-        "learning?section=tutor"
       ],
       [
         "Learning Centre",
@@ -252,6 +244,7 @@ export const studentTools = [
 
 export function StudentSectionNavigation() {
   const { pathname, search } = useLocation();
+  if (pathname === '/student/career-explorer' || (pathname === '/student/career-match' && !search.includes('step=assessment'))) return null;
   const section = studentSections.find(item => item.to === studentSection(pathname, search));
   if (!section?.links.length) return null;
   const profileTabs: Record<string, string> = { academic: 'academic', interests: 'interests', career: 'career', settings: 'documents', overview: 'overview' };

@@ -113,7 +113,7 @@ public class CareerRoadmapService {
     public ApsCalculationResponse apsProfile(Principal principal) {
         User user = currentUserService.requireUser(principal);
         StudentProfile profile = studentProfileRepository.findByUserId(user.getId()).orElseGet(() -> createDefaultProfile(user.getId()));
-        List<ApsSubjectInput> inputs = readSubjectAchievements(profile.getSubjectAchievementsJson()).stream()
+        List<ApsSubjectInput> inputs = readSubjectAchievements(profile.getSubjectAchievementsJson()).stream().filter(this::nscResult)
                 .map(item -> new ApsSubjectInput(item.subjectName(), item.markPercentage(), item.achievementLevel(), item.achievementLevel()))
                 .toList();
         String resultSetLabel = firstNonBlank(profile.getSelectedGrade(), "Profile subjects")
@@ -129,15 +129,25 @@ public class CareerRoadmapService {
     }
 
     public CareerRoadmapGenerateResponse generate(Principal principal, CareerRoadmapGenerateRequest request) {
+        return generateInternal(principal, request, true);
+    }
+
+    /** Learning plans need academic evidence, not an additional paid roadmap generation. */
+    public CareerRoadmapGenerateResponse studyEvidence(Principal principal, CareerRoadmapGenerateRequest request) {
+        return generateInternal(principal, request, false);
+    }
+
+    private CareerRoadmapGenerateResponse generateInternal(Principal principal, CareerRoadmapGenerateRequest request, boolean generateNarrative) {
         selection.requireCareer(request.careerName());
         User user = currentUserService.requireUser(principal);
         StudentProfile profile = studentProfileRepository.findByUserId(user.getId()).orElseGet(() -> createDefaultProfile(user.getId()));
+        if (readSubjectAchievements(profile.getSubjectAchievementsJson()).isEmpty()) throw new ResourceConflictException("Add and confirm academic results before generating guidance.");
         ApsCalculationResponse aps = calculateAps(
-                "MANUAL",
-                firstNonBlank(request.grade(), profile.getSelectedGrade()),
+                "PROFILE",
+                profile.getSelectedGrade(),
                 firstNonBlank(request.province(), profile.getLocation()),
-                normalizeSubjectInputs(request.subjects(), profile),
-                "Manual subject entry",
+                normalizeSubjectInputs(null, profile),
+                "Current saved academic profile",
                 null
         );
         List<UniversityRequirementResponse> universityRequirements = buildUniversityRequirements(request.careerName(), aps.totalAps(), aps.subjects());
@@ -145,14 +155,16 @@ public class CareerRoadmapService {
         // A career spans multiple programmes and scoring systems. No cross-programme APS minimum is meaningful.
         // Programme-specific required APS and comparable learner scores are returned on each requirement row.
         Integer requiredAps = null;
-        CareerRoadmapGenerateResponse aiRoadmap = aiCareerRoadmapService.generate(
-                new CareerRoadmapGenerateRequest(request.careerName(), aps.grade(), aps.province(), normalizeSubjectInputs(request.subjects(), profile)),
+        CareerRoadmapGenerateResponse aiRoadmap = !generateNarrative ? null : aiCareerRoadmapService.generate(
+                new CareerRoadmapGenerateRequest(request.careerName(), aps.grade(), aps.province(), normalizeSubjectInputs(null, profile)),
                 profile,
                 legacyContext(legacy),
                 requirementsContext(universityRequirements),
                 aps.totalAps()
         );
-        CareerRoadmapGenerateResponse base = aiRoadmap != null ? aiRoadmap : fallbackRoadmap(request.careerName(), legacy);
+        if (generateNarrative && aiRoadmap == null) throw new ResourceConflictException("Gemini guidance is unavailable. Please retry.");
+        CareerRoadmapGenerateResponse base = aiRoadmap != null ? aiRoadmap : new CareerRoadmapGenerateResponse(request.careerName(),
+            new CareerOverview("", List.of(), List.of(), "", "", ""), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), null, null, List.of(), List.of());
         ApsReadiness readiness = buildReadiness(aps.totalAps(), requiredAps, universityRequirements);
         GapAnalysis gapAnalysis = buildGapAnalysis(aps, requiredAps, universityRequirements);
         return new CareerRoadmapGenerateResponse(
@@ -160,14 +172,14 @@ public class CareerRoadmapService {
                 base.overview(),
                 mergeRequiredSubjects(base, universityRequirements),
                 mergeRecommendedSubjects(base),
-                ensurePathway(base.universityPathway(), legacy == null ? null : legacy.getStudyPath()),
-                ensureProfessionalPathway(base.professionalPathway(), request.careerName()),
-                ensureTimeline(base.roadmapTimeline()),
+                base.universityPathway(),
+                base.professionalPathway(),
+                base.roadmapTimeline(),
                 universityRequirements,
                 readiness,
                 gapAnalysis,
-                ensureAlternativePathways(base.alternativePathways(), request.careerName()),
-                ensureStudyPlan(base.studyPlan(), gapAnalysis)
+                base.alternativePathways(),
+                base.studyPlan()
         );
     }
 
@@ -210,15 +222,20 @@ public class CareerRoadmapService {
                 .toList();
     }
 
+    private boolean nscResult(StudentSubjectAchievementDto row) {
+        return row.letterGrade() == null && (row.curriculum() == null || row.curriculum().isBlank()
+            || row.curriculum().toLowerCase(java.util.Locale.ROOT).matches(".*\\b(nsc|caps|ieb|national senior certificate)\\b.*"));
+    }
+
     private List<ApsSubjectInput> normalizeSubjectInputs(List<ApsSubjectInput> inputs, StudentProfile profile) {
         if (inputs != null && !inputs.isEmpty()) {
             Map<String, ApsSubjectInput> effective = new java.util.LinkedHashMap<>();
             inputs.forEach(item -> effective.put(item.subjectName().trim().toLowerCase(java.util.Locale.ROOT), item));
-            readSubjectAchievements(profile.getSubjectAchievementsJson()).stream().filter(StudentSubjectAchievementDto::verified)
+            readSubjectAchievements(profile.getSubjectAchievementsJson()).stream().filter(this::nscResult).filter(StudentSubjectAchievementDto::verified)
                 .forEach(item -> effective.put(item.subjectName().trim().toLowerCase(java.util.Locale.ROOT), new ApsSubjectInput(item.subjectName(), item.markPercentage(), item.achievementLevel(), item.achievementLevel())));
             return new ArrayList<>(effective.values());
         }
-        return readSubjectAchievements(profile.getSubjectAchievementsJson()).stream()
+        return readSubjectAchievements(profile.getSubjectAchievementsJson()).stream().filter(this::nscResult)
                 .map(item -> new ApsSubjectInput(item.subjectName(), item.markPercentage(), item.achievementLevel(), item.achievementLevel()))
                 .toList();
     }
@@ -514,89 +531,6 @@ public class CareerRoadmapService {
         return base.recommendedSubjects() == null ? List.of() : base.recommendedSubjects();
     }
 
-    private List<PathwayStep> ensurePathway(List<PathwayStep> steps, String fallbackText) {
-        if (steps != null && !steps.isEmpty()) {
-            return steps;
-        }
-        if (fallbackText == null || fallbackText.isBlank()) {
-            return List.of();
-        }
-        return List.of(new PathwayStep("University pathway", fallbackText.trim()));
-    }
-
-    private List<PathwayStep> ensureProfessionalPathway(List<PathwayStep> steps, String careerName) {
-        if (steps != null && !steps.isEmpty()) {
-            return steps;
-        }
-        return List.of(
-                new PathwayStep("Qualification completion", "Complete the core qualification aligned to " + careerName + "."),
-                new PathwayStep("Workplace exposure", "Build experience through internship, practical training, or articles where relevant."),
-                new PathwayStep("Professional progression", "Pursue registration, licensing, or board assessments required in the field.")
-        );
-    }
-
-    private List<RoadmapTimelineStage> ensureTimeline(List<RoadmapTimelineStage> timeline) {
-        if (timeline != null && !timeline.isEmpty()) {
-            return timeline;
-        }
-        return List.of(
-                new RoadmapTimelineStage(1, "Grade 9", "Choose the right subject combination early."),
-                new RoadmapTimelineStage(2, "Grade 10-12", "Strengthen marks in required subjects and monitor APS."),
-                new RoadmapTimelineStage(3, "Grade 12", "Calculate APS and submit applications on time."),
-                new RoadmapTimelineStage(4, "Higher education", "Complete the qualification pathway."),
-                new RoadmapTimelineStage(5, "Career entry", "Transition into internship, graduate, or professional entry roles.")
-        );
-    }
-
-    private List<String> ensureAlternativePathways(List<String> alternatives, String careerName) {
-        if (alternatives != null && !alternatives.isEmpty()) {
-            return alternatives;
-        }
-        return List.of(
-                "Consider diploma or extended curriculum programmes linked to " + careerName + ".",
-                "Explore college or TVET pathways where available before articulating into degree study.",
-                "Build supporting skills and re-apply with stronger APS and subject results."
-        );
-    }
-
-    private List<StudyPlanStep> ensureStudyPlan(List<StudyPlanStep> studyPlan, GapAnalysis gapAnalysis) {
-        if (studyPlan != null && !studyPlan.isEmpty()) {
-            return studyPlan;
-        }
-        return List.of(
-                new StudyPlanStep("APS recovery", "Lift the subjects that most affect your admission score.", gapAnalysis.improvementSuggestions()),
-                new StudyPlanStep("Application readiness", "Track requirements, deadlines, and supporting documents.", List.of(
-                        "Verify final requirements directly with each university.",
-                        "Prepare your Grade 11 and Grade 12 results for applications.",
-                        "Shortlist backup programmes and institutions."
-                ))
-        );
-    }
-
-    private CareerRoadmapGenerateResponse fallbackRoadmap(String careerName, CareerRoadmap legacy) {
-        return new CareerRoadmapGenerateResponse(
-                careerName,
-                new CareerOverview(
-                        clean(legacy == null ? null : legacy.getOverview()),
-                        List.of("Understand the day-to-day work expected in this career."),
-                        splitText(legacy == null ? null : legacy.getRecommendedSkills()),
-                        "Check current labour-market demand by province and field.",
-                        "Varies by employer, experience, and specialisation.",
-                        ""
-                ),
-                splitSubjects(legacy == null ? null : legacy.getRequiredSubjects()),
-                List.of(),
-                ensurePathway(List.of(), legacy == null ? null : legacy.getStudyPath()),
-                List.of(),
-                List.of(),
-                List.of(),
-                null,
-                null,
-                List.of(),
-                List.of()
-        );
-    }
-
     private List<SubjectRequirement> splitSubjects(String value) {
         if (value == null || value.isBlank()) {
             return List.of();
@@ -717,6 +651,18 @@ public class CareerRoadmapService {
             return apsPoints >= 1 && apsPoints <= 7 ? apsPoints : null;
         }
         return null;
+    }
+
+    /** Only use when the caller has explicitly established a South African NSC-compatible curriculum. */
+    public static Integer nscAchievementLevel(int mark) {
+        if(mark<0 || mark>100) return null;
+        if(mark>=80) return 7;
+        if(mark>=70) return 6;
+        if(mark>=60) return 5;
+        if(mark>=50) return 4;
+        if(mark>=40) return 3;
+        if(mark>=30) return 2;
+        return 1;
     }
 
     private boolean isLifeOrientation(String subjectName) {

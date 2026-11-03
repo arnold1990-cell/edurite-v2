@@ -67,7 +67,8 @@ export default defineConfig(({ mode }) => {
     ]),
   );
 
-  const backendProxyTarget = 'http://127.0.0.1:8080';
+  const backendPort = process.env.SERVER_PORT || frontendEnv.SERVER_PORT || workspaceEnv.SERVER_PORT || '8080';
+  const backendProxyTarget = `http://127.0.0.1:${backendPort}`;
 
   return {
     plugins: [react()],

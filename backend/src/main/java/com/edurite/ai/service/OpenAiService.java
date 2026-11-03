@@ -164,6 +164,7 @@ public class OpenAiService implements AiProviderService {
     }
 
     private String extractContent(String body) {
+        ProviderTokenUsage.capture("openai", body);
         try {
             JsonNode root = objectMapper.readTree(body);
             String finish = root.path("choices").path(0).path("finish_reason").asText("");

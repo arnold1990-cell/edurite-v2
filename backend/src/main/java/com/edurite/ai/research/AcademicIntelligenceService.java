@@ -62,7 +62,7 @@ public class AcademicIntelligenceService {
                             + " average or cross-period strength ranking is inferred.");
         if (marks.size() < subjects.size())
             limits.add(
-                    "Some subjects have levels or missing marks. Levels are not converted to"
+                    "Some subjects have levels, letter grades or missing marks. These are not converted to"
                             + " percentages.");
         if (subjects.stream().anyMatch(s -> !s.verified()))
             limits.add(

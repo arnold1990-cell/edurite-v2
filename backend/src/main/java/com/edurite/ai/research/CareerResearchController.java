@@ -29,4 +29,5 @@ public class CareerResearchController {
     public JobStatus status(Principal principal) {
         return jobs.status(principal);
     }
+    @GetMapping("/history") public java.util.List<Report> history(Principal principal) { return jobs.history(principal); }
 }

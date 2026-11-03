@@ -96,7 +96,7 @@ export function validateResearchJob(value: unknown): CareerResearchJob {
     )
   )
     throw new Error("No valid career guidance was returned. Please retry.");
-  if (job.status === "SUCCEEDED") {
+  if (job.status === "SUCCEEDED" || (job.report && job.historicalReport)) {
     const report = job.report;
     if (
       !report ||
@@ -250,7 +250,7 @@ export function useCareerGuidance(scope: string, blockReason?: string) {
     }
   };
   const report: CareerResearchReport | undefined =
-    status.data?.status === "SUCCEEDED" &&
+    status.data?.report &&
     !mutation.isPending &&
     !mutation.isError &&
     !status.isError
@@ -262,6 +262,7 @@ export function useCareerGuidance(scope: string, blockReason?: string) {
         scope,
         generatedAt: report.generatedAt,
         saved: started.current !== status.data?.jobId,
+        historical: Boolean(status.data?.historicalReport),
         response: {
           recommendedCareers: report.careers.map((c) => ({
             name: c.title,
@@ -279,6 +280,10 @@ export function useCareerGuidance(scope: string, blockReason?: string) {
       : status.data?.status === "FAILED" || status.data?.status === "STALE"
         ? status.data.error || "Research could not be completed. Please retry."
         : undefined;
+  const errorCategory =
+    status.data?.status === "FAILED" || status.data?.status === "STALE"
+      ? status.data.errorCategory
+      : undefined;
   return {
     generate,
     result,
@@ -288,6 +293,7 @@ export function useCareerGuidance(scope: string, blockReason?: string) {
     canRetryStatus: Boolean(blockReason) || tracking || status.isError,
     stage: status.data?.stage,
     error,
+    errorCategory,
     retry: async () => {
       if (blockReason || tracking || status.isError) {
         const fresh = await status.refetch();

@@ -16,6 +16,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.edurite.ai.exception.AiServiceException;
+
 import java.security.Principal;
 import java.time.*;
 import java.util.*;
@@ -25,6 +27,13 @@ import java.util.function.Function;
 /** Durable job metadata/report live in the existing versioned profile JSON; no new schema. */
 @Service
 public class CareerResearchJobService {
+    private static final String ERROR_AUTH = "AUTH";
+    private static final String ERROR_VALIDATION = "VALIDATION";
+    private static final String ERROR_AI_PROVIDER = "AI_PROVIDER";
+    private static final String ERROR_TIMEOUT = "TIMEOUT";
+    private static final String ERROR_INTERRUPTED = "INTERRUPTED";
+    private static final String ERROR_SYSTEM = "SYSTEM";
+
     private final StudentProfileRepository profiles;
     private final CurrentUserService users;
     private final AiUsageService usage;
@@ -117,6 +126,7 @@ public class CareerResearchJobService {
                         owner,
                         id,
                         "Research capacity is busy. Please retry shortly.",
+                        ERROR_SYSTEM,
                         UUID.fromString(state.job().path("reservation").asText()));
             }
         }
@@ -138,8 +148,10 @@ public class CareerResearchJobService {
                         releaseExpired(job);
                         job.put("status", "FAILED");
                         job.put("error", "Research was interrupted or timed out. Please retry.");
+                        job.put("errorCategory", ERROR_INTERRUPTED);
                     }
                     Report report = null;
+                    boolean historicalReport = false;
                     if (job.path("status").asText().equals("SUCCEEDED")
                             && root.has("careerResearchReport"))
                         try {
@@ -163,6 +175,16 @@ public class CareerResearchJobService {
                             job.put(
                                     "error",
                                     "Saved research could not be read. Generate a fresh report.");
+                            job.put("errorCategory", ERROR_SYSTEM);
+                        }
+                    if (("FAILED".equals(job.path("status").asText())
+                                    || "STALE".equals(job.path("status").asText()))
+                            && root.has("careerResearchReport"))
+                        try {
+                            report = mapper.treeToValue(root.get("careerResearchReport"), Report.class);
+                            historicalReport = true;
+                        } catch (Exception ignored) {
+                            report = null;
                         }
                     return new JobStatus(
                             job.path("jobId").asText(null),
@@ -170,11 +192,25 @@ public class CareerResearchJobService {
                             job.path("stage").asText(null),
                             job.path("updatedAt").asText(null),
                             job.path("error").asText(null),
+                            job.path("errorCategory").asText(null),
+                            historicalReport,
                             report);
                 });
     }
 
+    public List<Report> history(Principal principal) {
+        var profile=profiles.findByUserId(users.requireUser(principal).getId()).orElseThrow();
+        try {
+            var root=mapper.readTree(profile.getPreferencesJson());
+            var reports=new ArrayList<Report>();
+            if(root.path("careerResearchHistory").isArray()) for(var entry:root.path("careerResearchHistory")) reports.add(mapper.treeToValue(entry,Report.class));
+            if(reports.isEmpty() && root.has("careerResearchReport")) reports.add(mapper.treeToValue(root.get("careerResearchReport"),Report.class));
+            Collections.reverse(reports); return List.copyOf(reports);
+        } catch(Exception ex) { throw new IllegalArgumentException("Saved career research history is unavailable.",ex); }
+    }
+
     private void run(UUID owner, String email, String id, UUID reservation) {
+        boolean usageSettled = false;
         try {
             users.requireUserById(owner);
             update(owner, id, "Gathering evidence");
@@ -192,24 +228,87 @@ public class CareerResearchJobService {
                             throw new IllegalArgumentException(
                                     "Research report exceeds the safe storage budget; narrow your"
                                             + " preferences.");
+                        // Preserve prior successful evidence snapshots before replacing the current report.
+                        if(!root.has("careerResearchHistory") && root.has("careerResearchReport")) root.withArray("careerResearchHistory").add(root.get("careerResearchReport").deepCopy());
+                        root.withArray("careerResearchHistory").add(encoded.deepCopy());
                         root.set("careerResearchReport", encoded);
                         job.put("status", "SUCCEEDED");
                         job.put("stage", "Complete");
                         job.put("updatedAt", Instant.now().toString());
-                        usage.finish(reservation, true);
+                        job.putNull("error");
+                        job.putNull("errorCategory");
                         return null;
                     });
+            usage.finish(reservation, true);
+            usageSettled = true;
         } catch (Exception ex) {
-            fail(
-                    owner,
+            FailureDetails details = classifyFailure(ex);
+            org.slf4j.LoggerFactory.getLogger(getClass()).warn(
+                    "Career guidance failed: requestId={}, stage=CAREER_GUIDANCE, type={}, category={}",
                     id,
-                    ex instanceof IllegalArgumentException
-                            ? "The report could not be completed or validated. Review your profile"
-                                    + " and retry."
-                            : "Research could not be completed. Your previous successful report was"
-                                    + " retained; please retry.",
-                    reservation);
+                    ex.getClass().getSimpleName(),
+                    details.category(),
+                    ex);
+            try {
+                fail(owner, id, details.message(), details.category(), reservation);
+                usageSettled = true;
+            } catch (Exception failEx) {
+                org.slf4j.LoggerFactory.getLogger(getClass())
+                        .error(
+                                "Career guidance failure state persistence failed: requestId={}, category={}",
+                                id,
+                                details.category(),
+                                failEx);
+            }
+        } finally {
+            if (!usageSettled)
+                try {
+                    usage.finish(reservation, false);
+                } catch (Exception finishEx) {
+                    org.slf4j.LoggerFactory.getLogger(getClass())
+                            .error(
+                                    "Career guidance reservation release failed: requestId={}",
+                                    id,
+                                    finishEx);
+                }
         }
+    }
+
+    private record FailureDetails(String category, String message) {}
+
+    private FailureDetails classifyFailure(Exception ex) {
+        if (ex instanceof ResponseStatusException rse) {
+            if (rse.getStatusCode().value() == 401 || rse.getStatusCode().value() == 403)
+                return new FailureDetails(
+                        ERROR_AUTH,
+                        "Authentication is required to generate guidance. Sign in again and retry.");
+            if (rse.getStatusCode().value() == 408)
+                return new FailureDetails(
+                        ERROR_TIMEOUT,
+                        "Research timed out before completion. Please retry.");
+        }
+        if (ex instanceof AiServiceException)
+            return new FailureDetails(
+                    ERROR_AI_PROVIDER,
+                    "AI generation or web-grounded evidence retrieval was unavailable. Your previous"
+                            + " successful report was retained; please retry.");
+        if (ex instanceof TimeoutException)
+            return new FailureDetails(
+                    ERROR_TIMEOUT, "Research timed out before completion. Please retry.");
+        if (ex instanceof CancellationException)
+            return new FailureDetails(
+                    ERROR_INTERRUPTED,
+                    "Research was interrupted before completion. Your previous successful report"
+                            + " was retained; please retry.");
+        if (ex instanceof IllegalArgumentException || ex instanceof com.edurite.common.exception.ResourceConflictException)
+            return new FailureDetails(
+                    ERROR_VALIDATION,
+                    "The new report could not be validated from current evidence. Your previous"
+                            + " successful report was retained; review your profile and retry.");
+        return new FailureDetails(
+                ERROR_SYSTEM,
+                "Research could not be completed. Your previous successful report was retained;"
+                        + " please retry.");
     }
 
     static void validateReport(Report report) {
@@ -258,7 +357,7 @@ public class CareerResearchJobService {
             throw new CancellationException("Research job no longer active");
     }
 
-    private void fail(UUID owner, String id, String message, UUID reservation) {
+    private void fail(UUID owner, String id, String message, String category, UUID reservation) {
         edit(
                 owner,
                 root -> {
@@ -267,6 +366,7 @@ public class CareerResearchJobService {
                             && !job.path("status").asText().equals("SUCCEEDED")) {
                         job.put("status", "FAILED");
                         job.put("error", message);
+                        job.put("errorCategory", category);
                         job.put("updatedAt", Instant.now().toString());
                     }
                     usage.finish(reservation, false);
@@ -282,7 +382,7 @@ public class CareerResearchJobService {
         var p = profiles.findByUserId(owner).orElseThrow();
         try {
             ObjectNode prefs = (ObjectNode) mapper.readTree(p.getPreferencesJson());
-            prefs.remove(List.of("careerResearchJob", "careerResearchReport"));
+            prefs.remove(List.of("careerResearchJob", "careerResearchReport", "careerResearchHistory", "careerIntelligence", "careerIntelligenceHistory", "careerFavourites", "studyPlanInputs"));
             String evidence =
                     Objects.toString(p.getSelectedGrade(), "")
                             + "|"

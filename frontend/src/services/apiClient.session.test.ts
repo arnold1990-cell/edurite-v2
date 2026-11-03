@@ -48,4 +48,11 @@ describe('session refresh isolation', () => {
     await expect(apiClient.post('/auth/login', {})).rejects.toBeDefined();
     expect(refresh).not.toHaveBeenCalled();
   });
+  it('shows an actionable message for a generic login server failure without retrying credentials', async () => {
+    const refresh = vi.spyOn(axios, 'post');
+    apiClient.defaults.adapter = async config => { throw new AxiosError('Internal Server Error', 'ERR_BAD_RESPONSE', config, null,
+      { data: 'Internal Server Error', status: 500, statusText: 'Internal Server Error', headers: {}, config }); };
+    await expect(apiClient.post('/auth/login', {})).rejects.toMatchObject({ message: expect.stringContaining('Please retry shortly') });
+    expect(refresh).not.toHaveBeenCalled();
+  });
 });

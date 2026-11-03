@@ -13,6 +13,10 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class RecommendationService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.edurite.ai.service.GeminiService gemini;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.edurite.student.service.ProfileGuidanceContext guidanceContext;
     private final StudentService students;
     private final StudentPlanAccessService access;
     private final PsychometricService psychometric;
@@ -31,7 +35,7 @@ public class RecommendationService {
         var entity = students.getProfileEntity(principal);
         var plan = access.resolveByUserId(entity.getUserId());
         List<String> inputs = new ArrayList<>(), missing = new ArrayList<>(), limitations = new ArrayList<>();
-        limitations.add("Career exploration only: not a diagnosis, admission decision or guaranteed career outcome. Catalogue ranking uses text correlations, not matching percentages.");
+        limitations.add("Career exploration only: not a diagnosis, admission decision or guaranteed career outcome. Gemini suggestions use current saved results; programme eligibility requires separate sourced rules.");
         List<String> assessmentStrengths = List.of();
         try {
             if (psychometric.hasSubmissionForStudentProfileId(entity.getId())) {
@@ -55,34 +59,23 @@ public class RecommendationService {
         if (choices.isEmpty()) missing.add("Career goals or saved preferences"); else inputs.add("Career goals and preferences: " + String.join(", ", choices));
         if (profile.interests().isEmpty()) missing.add("Interests"); else inputs.add("Interests: " + String.join(", ", profile.interests()));
         if (profile.skills().isEmpty()) missing.add("Skills"); else inputs.add("Skills: " + String.join(", ", profile.skills()));
-        var academic = profile.subjectAchievements().stream().filter(s -> s.markPercentage() != null || s.achievementLevel() != null).toList();
+        var academic = profile.subjectAchievements().stream().filter(s -> s.markPercentage() != null || s.achievementLevel() != null || s.letterGrade() != null).toList();
         if (academic.isEmpty()) missing.add("Academic subjects and marks");
-        else inputs.add("Saved academic results: " + academic.stream().map(s -> s.subjectName() + (s.markPercentage() != null ? " " + s.markPercentage() + "%" : " level " + s.achievementLevel())).collect(Collectors.joining(", ")));
-        var ranked = careers.findAll().stream().map(career -> {
-            String text = String.join(" ", safe(career.getTitle()), safe(career.getDescription()), safe(career.getIndustry())).toLowerCase(Locale.ROOT);
-            List<String> interestMatches = matches(profile.interests(), text);
-            List<String> skillMatches = matches(profile.skills(), text);
-            var matchingAcademic = academic.stream()
-                .filter(s -> s.subjectName() != null && !matches(List.of(s.subjectName()), text).isEmpty())
-                .toList();
-            List<String> subjectMatches = matchingAcademic.stream()
-                .map(s -> s.subjectName() + (s.markPercentage() == null ? " level " + s.achievementLevel() : " " + s.markPercentage() + "%")).toList();
-            int academicWeight = matchingAcademic.stream().mapToInt(s -> Math.max(1, Math.min(5,
-                    s.markPercentage() != null ? s.markPercentage() / 20 : s.achievementLevel()))).sum();
-            List<String> traitMatches = matches(strengths, text);
-            List<String> preferenceMatches = matches(choices, text);
-            int score = Math.min(100, Math.min(60, interestMatches.size()*50) + Math.min(20, skillMatches.size()*10)
-                + Math.min(15, academicWeight) + Math.min(5, traitMatches.size()*5) + preferenceMatches.size()*10);
-            List<String> reasons = new ArrayList<>();
-            if (!interestMatches.isEmpty()) reasons.add("interests in " + String.join(", ", interestMatches));
-            if (!skillMatches.isEmpty()) reasons.add("skills in " + String.join(", ", skillMatches));
-            if (!subjectMatches.isEmpty()) reasons.add("related recorded subjects: " + String.join(", ", subjectMatches) + " (marks are shown for context, not an eligibility check)");
-            if (!traitMatches.isEmpty()) reasons.add("self-reported assessment dimensions: " + String.join(", ", traitMatches));
-            if (!preferenceMatches.isEmpty()) reasons.add("career goals or preferences: " + String.join(", ", preferenceMatches));
-            String rationale = reasons.isEmpty() ? "Explore this alternative; no strong profile correlation yet." : "Recommended because of your " + String.join("; ", reasons) + ".";
-            if (plan.premium()) rationale += " Profile correlation is guidance, not an admission or employment guarantee.";
-            return new RecommendationItemDto(career.getId().toString(), career.getTitle(), score, rationale);
-        }).filter(item -> item.score() > 0).sorted(Comparator.comparingInt(RecommendationItemDto::score).reversed().thenComparing(RecommendationItemDto::title)).toList();
+        else inputs.add("Saved academic results: " + academic.stream().map(s -> s.subjectName() + (s.markPercentage() != null ? " " + s.markPercentage() + "%" : s.letterGrade() != null ? " grade " + s.letterGrade() : " level " + s.achievementLevel())).collect(Collectors.joining(", ")));
+        if (academic.isEmpty()) throw new com.edurite.common.exception.ResourceConflictException("Add and confirm your subjects with percentages, achievement levels or letter grades before generating personalised guidance.");
+        var catalogue = careers.findAll();
+        String evidence = guidanceContext.describe(entity);
+        var generated = gemini.getCareerAdvice(new com.edurite.ai.dto.CareerAdviceRequest(
+            evidence + "\nAvailable career titles (reference taxonomy only, not learner evidence): "
+                + mapper.valueToTree(catalogue.stream().map(c -> c.getTitle()).toList())
+                + "\nSelect suitable titles from this taxonomy. Explain each using specific recorded subjects and actual marks or levels. "
+                + "Distinguish career interests from eligibility (unverified here) and pathways needing improved marks/additional subjects. Never invent programme requirements.",
+            String.join(", ", profile.interests()), String.join(", ", profile.skills()), "not required"));
+        var ranked = generated.recommendedCareers().stream().map(result -> catalogue.stream()
+            .filter(c -> c.getTitle().equalsIgnoreCase(result.name())).findFirst()
+            .map(c -> new RecommendationItemDto(c.getId().toString(), c.getTitle(), 0, result.reason() + " " + result.improvements()))
+            .orElse(null)).filter(Objects::nonNull).distinct().toList();
+        if (ranked.isEmpty()) throw new com.edurite.common.exception.ResourceConflictException("Gemini returned no usable career suggestions. Retry guidance generation.");
         int limit = plan.careerSuggestionLimit() == null ? Integer.MAX_VALUE : plan.careerSuggestionLimit();
         var visible = ranked.stream().limit(limit).toList();
         List<String> topTitles = visible.stream().map(RecommendationItemDto::title).toList();
@@ -96,7 +89,7 @@ public class RecommendationService {
         if (profile.skills().isEmpty()) tips.add("Add your skills to improve matching.");
         if (profile.subjectAchievements().isEmpty()) tips.add("Add subjects and results to check academic fit.");
         if (profile.transcriptFileUrl() == null) tips.add("Upload a transcript to complete your academic documents.");
-        return new RecommendationResultDto(visible, List.of(), study, tips, "profile-catalogue-v6", plan.planCode(), plan.premium(), plan.careerSuggestionLimit(), ranked.size() > visible.size(), plan.upgradeMessage(), inputs, missing, limitations);
+        return new RecommendationResultDto(visible, List.of(), study, tips, "gemini-profile-v1:" + java.util.UUID.nameUUIDFromBytes(evidence.getBytes(java.nio.charset.StandardCharsets.UTF_8)), plan.planCode(), plan.premium(), plan.careerSuggestionLimit(), ranked.size() > visible.size(), plan.upgradeMessage(), inputs, missing, limitations);
     }
     static List<String> matches(List<String> values, String text) {
         if (values == null) return List.of();

@@ -207,16 +207,15 @@ public class CareerResearchReportBuilder {
                                     : c.getIndustry(),
                             description,
                             row.score(),
-                            "Evidence-aligned exploration",
+                            row.rationale().contains("interests in ") ? "Aligned with your interests"
+                                    : analysis.interests().isEmpty() ? "Evidence-aligned exploration" : "Alternative based on other evidence",
                             row.rationale(),
                             related.stream()
                                     .map(
                                             s ->
                                                     s.subjectName()
                                                             + (s.markPercentage() == null
-                                                                    ? " (level "
-                                                                            + s.achievementLevel()
-                                                                            + ")"
+                                                                    ? s.letterGrade() != null ? " (grade " + s.letterGrade() + ")" : " (level " + s.achievementLevel() + ")"
                                                                     : " ("
                                                                             + s.markPercentage()
                                                                             + "%)"))

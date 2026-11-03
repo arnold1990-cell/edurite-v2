@@ -47,6 +47,9 @@ class DevProfileDatasourceIntegrationTest {
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.edurite.ai.service.AiProviderOrchestratorService journeyAi;
 
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.edurite.ai.service.GeminiService journeyGemini;
+
     @Test
     void registrationVerificationLoginAndAcademicProfilePersistThroughHttp() throws Exception {
         String email = "verification-" + UUID.randomUUID() + "@example.test";
@@ -104,12 +107,14 @@ class DevProfileDatasourceIntegrationTest {
                 "universityPathway", List.of(java.util.Map.of("title", "Research", "description", "Review institution sources")),
                 "roadmapTimeline", List.of(java.util.Map.of("stage", 1, "title", "Prepare", "description", "Practise saved subjects"))));
         String step = "{\"title\":\"Weekly practice\",\"focus\":\"Mathematics diagnostics\",\"actions\":[\"Monday 25 minutes\",\"Solve five equations\",\"Review errors on Friday\"]}";
-        org.mockito.Mockito.when(journeyAi.generateContent(org.mockito.ArgumentMatchers.anyString())).thenAnswer(invocation -> {
+        org.mockito.stubbing.Answer<String> fixtureResponse = invocation -> {
             String prompt = invocation.getArgument(0);
             if (prompt.contains("Create a complete, realistic weekly study plan")) return "[" + String.join(",", java.util.Collections.nCopies(4, step)) + "]";
             if (prompt.contains("learner career roadmap")) return aiRoadmap;
             return "Step 1: Subtract 2 from both sides. Step 2: Divide by 3. The solution is x = 4.";
-        });
+        };
+        org.mockito.Mockito.when(journeyAi.generateContent(org.mockito.ArgumentMatchers.anyString())).thenAnswer(fixtureResponse);
+        org.mockito.Mockito.when(journeyGemini.generateContent(org.mockito.ArgumentMatchers.anyString())).thenAnswer(fixtureResponse);
         String roadmap = mockMvc.perform(post("/api/student/career-roadmaps/generate").header("Authorization", nextBearer)
                 .contentType("application/json").content(mapper.writeValueAsString(java.util.Map.of("careerName", career))))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();

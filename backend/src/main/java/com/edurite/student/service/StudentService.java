@@ -191,7 +191,7 @@ public class StudentService {
     @org.springframework.transaction.annotation.Transactional
     public StudentProfileDto upsertProfile(Principal principal, StudentProfileUpsertRequest request) {
         User user = currentUserService.requireUser(principal);
-        StudentProfile profile = repository.findByUserId(user.getId()).orElseGet(() -> createDefault(user));
+        StudentProfile profile = repository.findByUserIdForUpdate(user.getId()).orElseGet(() -> repository.findByUserId(user.getId()).orElseGet(() -> createDefault(user)));
         if (request.subjectAchievements() != null && request.expectedSubjectAchievements() != null
                 && !readSubjectAchievements(profile.getSubjectAchievementsJson()).equals(normalizeSubjectAchievements(request.expectedSubjectAchievements(), null))) {
             throw new ResourceConflictException("Your academic results changed in another session. Reload your profile and review the saved marks before saving again.");
@@ -285,28 +285,85 @@ public class StudentService {
     public StudentProfileDto uploadDocument(Principal principal, MultipartFile file, String documentType) throws IOException {
         validateFile(file);
         User user = currentUserService.requireUser(principal);
-        StudentProfile profile = repository.findByUserId(user.getId()).orElseGet(() -> createDefault(user));
+        StudentProfile profile = repository.findByUserIdForUpdate(user.getId()).orElseGet(() -> repository.findByUserId(user.getId()).orElseGet(() -> createDefault(user)));
         if (!List.of("cv", "transcript").contains(documentType.toLowerCase(Locale.ROOT))) throw new ResourceConflictException("Unsupported document type.");
-        String filename = file.getOriginalFilename() == null ? "document.pdf" : file.getOriginalFilename().replaceAll("[^a-zA-Z0-9._-]", "_");
-        String path = storageService.putObject("student-documents", "%s/%s-%s-%s".formatted(user.getId(), documentType, UUID.randomUUID(), filename), file.getBytes());
-        if ("cv".equalsIgnoreCase(documentType)) {
-            profile.setCvFileUrl(path);
-        }
-        if ("transcript".equalsIgnoreCase(documentType)) {
-            profile.setTranscriptFileUrl(path);
-            if (transcriptExtraction != null) {
-                var extraction = transcriptExtraction.extract(file.getBytes(), path);
-                List<Map<String, Object>> history = transcriptHistory(profile);
-                Map<String, Object> entry = new LinkedHashMap<>();
-                entry.put("documentId", path); entry.put("uploadedAt", java.time.OffsetDateTime.now().toString());
-                entry.put("extraction", extraction); entry.put("previousResults", readSubjectAchievements(profile.getSubjectAchievementsJson()));
-                history.add(entry); profile.setTranscriptHistoryJson(writeJson(history));
-
+        byte[] bytes = file.getBytes();
+        String digest;
+        try { digest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes)); }
+        catch (java.security.NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
+        List<Map<String, Object>> history = transcriptHistory(profile);
+        Map<String, Object> entry = history.stream().filter(e -> digest.equals(e.get("sha256"))).findFirst().orElse(null);
+        boolean transcript = "transcript".equalsIgnoreCase(documentType);
+        if (transcript && entry != null) {
+            var previous = objectMapper.convertValue(entry.get("extraction"), TranscriptExtractionService.Extraction.class);
+            if (!"RETRY_REQUIRED".equals(previous.status()) && !previous.subjects().isEmpty()) {
+                profile.setTranscriptFileUrl((String) entry.get("documentId"));
+                history.remove(entry); history.add(entry);
+                profile.setTranscriptHistoryJson(writeJson(history));
+                return toDto(syncProfileCompletion(repository.save(profile)), user.getEmail());
             }
         }
-        profile = repository.save(profile);
-        profile = syncProfileCompletion(profile);
-        return toDto(profile, user.getEmail());
+        String filename = file.getOriginalFilename() == null ? "document.pdf" : file.getOriginalFilename().replaceAll("[^a-zA-Z0-9._-]", "_");
+        String path = transcript && entry != null ? (String) entry.get("documentId") : storageService.putObject("student-documents", "%s/%s-%s-%s".formatted(user.getId(), documentType, UUID.randomUUID(), filename), bytes);
+        if (!transcript) profile.setCvFileUrl(path);
+        else {
+            profile.setTranscriptFileUrl(path);
+            if (transcriptExtraction != null) {
+                var extraction = transcriptExtraction.extract(bytes, path);
+                if (entry == null) { entry = new LinkedHashMap<>(); history.add(entry); }
+                applyExtractionResult(profile, history, entry, path, filename, digest, extraction);
+                profile.setTranscriptHistoryJson(writeJson(history));
+            }
+        }
+        return toDto(syncProfileCompletion(repository.save(profile)), user.getEmail());
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public StudentProfileDto retryTranscriptExtraction(Principal principal, String documentId) throws IOException {
+        User user = currentUserService.requireUser(principal);
+        StudentProfile profile = repository.findByUserIdForUpdate(user.getId()).orElseGet(() -> repository.findByUserId(user.getId()).orElseGet(() -> createDefault(user)));
+        if (transcriptExtraction == null) throw new ResourceConflictException("Transcript extraction service is unavailable.");
+        List<Map<String, Object>> history = transcriptHistory(profile);
+        Map<String, Object> entry = history.stream().filter(e -> documentId.equals(e.get("documentId"))).findFirst()
+                .orElseThrow(() -> new ResourceConflictException("Transcript not found for retry."));
+        byte[] bytes = storageService.getObject(documentId);
+        String digest;
+        try { digest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes)); }
+        catch (java.security.NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
+        profile.setTranscriptFileUrl(documentId);
+        var extraction = transcriptExtraction.extract(bytes, documentId);
+        String originalFilename = entry.get("originalFilename") instanceof String name && !name.isBlank()
+                ? name
+                : documentId.substring(documentId.lastIndexOf('-') + 1);
+        applyExtractionResult(profile, history, entry, documentId, originalFilename, digest, extraction);
+        profile.setTranscriptHistoryJson(writeJson(history));
+        return toDto(syncProfileCompletion(repository.save(profile)), user.getEmail());
+    }
+
+    private void applyExtractionResult(StudentProfile profile, List<Map<String, Object>> history, Map<String, Object> entry,
+            String documentId, String originalFilename, String digest, TranscriptExtractionService.Extraction extraction) {
+        entry.put("documentId", documentId);
+        entry.put("originalFilename", originalFilename);
+        entry.put("sha256", digest);
+        entry.put("uploadedAt", java.time.OffsetDateTime.now().toString());
+        entry.put("previousResults", readSubjectAchievements(profile.getSubjectAchievementsJson()));
+        extraction = populateCertificate(profile, extraction);
+        entry.put("extraction", extraction);
+        history.remove(entry);
+        history.add(entry);
+    }
+
+    private TranscriptExtractionService.Extraction populateCertificate(StudentProfile profile, TranscriptExtractionService.Extraction extraction) {
+        if (extraction.subjects().isEmpty()) return extraction;
+        var confidence = extraction.confidence() == null ? Map.<String, Double>of() : extraction.confidence();
+        String expected = ((profile.getFirstName() == null ? "" : profile.getFirstName()) + " " + (profile.getLastName() == null ? "" : profile.getLastName())).trim();
+        boolean identityMatches = !expected.isBlank() && extraction.learnerName() != null
+            && nameTokens(expected).equals(nameTokens(extraction.learnerName())) && confidence.getOrDefault("learnerName", 0d) >= .95;
+        if (!identityMatches) return extraction.reviewed("REVIEW_REQUIRED", extraction.message() + " The certificate name is missing, uncertain or differs from your profile. Confirm the learner identity and choose the correct results below. No saved marks were changed. This is not official Umalusi verification.");
+        return extraction.reviewed("REVIEW_REQUIRED", extraction.message() + " Academic results extracted. Review each reading, choose results for your draft, then save your profile to confirm. Saved marks have not changed. This is not official Umalusi verification.");
+    }
+    private java.util.Set<String> nameTokens(String name) {
+        return new java.util.HashSet<>(java.util.Arrays.asList(name.toLowerCase(Locale.ROOT).trim().split("[\\s,]+")));
     }
 
     /**
@@ -557,6 +614,7 @@ public class StudentService {
      * this method handles the "unsaveCareer" step of the feature.
      * It exists to keep this class focused and reusable.
      */
+    @org.springframework.transaction.annotation.Transactional
     public void unsaveCareer(Principal principal, UUID careerId) {
         StudentProfile profile = getProfileEntity(principal);
         savedCareerRepository.deleteByStudentIdAndCareerId(profile.getId(), careerId);
@@ -566,6 +624,7 @@ public class StudentService {
      * this method handles the "unsaveBursary" step of the feature.
      * It exists to keep this class focused and reusable.
      */
+    @org.springframework.transaction.annotation.Transactional
     public void unsaveBursary(Principal principal, UUID bursaryId) {
         StudentProfile profile = getProfileEntity(principal);
         savedBursaryRepository.deleteByStudentIdAndBursaryId(profile.getId(), bursaryId);
@@ -1053,15 +1112,33 @@ public class StudentService {
                 .filter(item -> item != null && item.subjectName() != null && !item.subjectName().isBlank())
                 .map(item -> {
                     String normalizedSubjectName = canonicalizeSubjectName(item.subjectName());
-                    if (!allowedSubjects.isEmpty() && !allowedSubjects.contains(normalizedSubjectName)) {
+                    if (isNscCurriculum(item.curriculum()) && !allowedSubjects.isEmpty() && !allowedSubjects.contains(normalizedSubjectName)) {
                         throw new ResourceConflictException("Subject '%s' is not valid for %s.".formatted(normalizedSubjectName, selectedGrade));
                     }
                     Integer mark = item.markPercentage();
                     if (mark != null && (mark < 0 || mark > 100)) throw new ResourceConflictException("Marks must be between 0 and 100.");
-                    Integer level = mark == null ? normalizeAchievementLevel(item.achievementLevel()) : mark >= 80 ? 7 : mark >= 70 ? 6 : mark >= 60 ? 5 : mark >= 50 ? 4 : mark >= 40 ? 3 : mark >= 30 ? 2 : 1;
-                    return new StudentSubjectAchievementDto(normalizedSubjectName, level, mark, item.source(), item.verified(), item.documentId(), item.updatedAt(), item.curriculum(), item.gradingScale(), item.academicYear(), item.examination());
+                    String letter = normalizeValue(item.letterGrade());
+                    if (letter != null) {
+                        letter = letter.toUpperCase(Locale.ROOT);
+                        if (!letter.matches("(?:[A-G][+*-]?|U)")) throw new ResourceConflictException("Enter a letter grade A*-G or U, with an optional + or -.");
+                        if (mark != null || item.achievementLevel() != null) throw new ResourceConflictException("Keep letter grades separate from percentages and achievement levels.");
+                        if (normalizeValue(item.curriculum()) == null) throw new ResourceConflictException("Choose the curriculum for letter grades.");
+                    }
+                    Integer level = normalizeAchievementLevel(item.achievementLevel());
+                    if (mark != null && isNscCurriculum(item.curriculum())) {
+                        int derived = mark >= 80 ? 7 : mark >= 70 ? 6 : mark >= 60 ? 5 : mark >= 50 ? 4 : mark >= 40 ? 3 : mark >= 30 ? 2 : 1;
+                        if (level != null && level != derived) throw new ResourceConflictException("Percentage and NSC achievement level disagree. Review the result.");
+                        level = derived;
+                    }
+                    if (normalizedSubjectName.length() > 200) throw new ResourceConflictException("Subject name is too long.");
+                    return new StudentSubjectAchievementDto(normalizedSubjectName, level, mark, item.source(), item.verified(), item.documentId(), item.updatedAt(), item.curriculum(), item.gradingScale(), item.academicYear(), item.examination(), letter);
                 })
                 .toList();
+    }
+
+    private boolean isNscCurriculum(String curriculum) {
+        // Legacy rows without curriculum used the application's NSC scale. Explicit other systems never do.
+        return curriculum == null || curriculum.isBlank() || curriculum.toLowerCase(Locale.ROOT).matches(".*\\b(nsc|caps|ieb|national senior certificate)\\b.*");
     }
 
     private Integer normalizeAchievementLevel(Integer value) {
@@ -1079,8 +1156,8 @@ public class StudentService {
         for (var item : incoming) {
             if (item == null || item.subjectName() == null || item.subjectName().isBlank())
                 throw new ResourceConflictException("Choose a subject for every result.");
-            if (item.markPercentage() == null && item.achievementLevel() == null)
-                throw new ResourceConflictException("Enter a percentage or achievement level for " + item.subjectName() + ".");
+            if (item.markPercentage() == null && item.achievementLevel() == null && normalizeValue(item.letterGrade()) == null)
+                throw new ResourceConflictException("Enter a percentage, achievement level or letter grade for " + item.subjectName() + ".");
         }
         List<StudentSubjectAchievementDto> existing = readSubjectAchievements(existingJson);
         Map<String, StudentSubjectAchievementDto> merged = new LinkedHashMap<>();
@@ -1098,14 +1175,14 @@ public class StudentService {
             StudentSubjectAchievementDto previous = existing.stream().filter(s -> s.subjectName().equalsIgnoreCase(item.subjectName())).findFirst().orElse(null);
             boolean unchanged = previous != null && java.util.Objects.equals(previous.markPercentage(), item.markPercentage()) && java.util.Objects.equals(previous.achievementLevel(), item.achievementLevel()) && sameContext(previous, item) && java.util.Objects.equals(previous.documentId(), item.documentId());
             if (previous != null && previous.verified() && !unchanged) throw new ResourceConflictException("The verified result for " + item.subjectName() + " requires administrator review to change.");
-            merged.put(key, unchanged ? previous : new StudentSubjectAchievementDto(item.subjectName(), item.achievementLevel(), item.markPercentage(), item.documentId() == null ? "MANUAL" : "TRANSCRIPT", false, item.documentId(), java.time.OffsetDateTime.now().toString(), item.curriculum(), item.gradingScale(), item.academicYear(), item.examination()));
+            merged.put(key, unchanged ? previous : new StudentSubjectAchievementDto(item.subjectName(), item.achievementLevel(), item.markPercentage(), item.documentId() == null ? "MANUAL" : "TRANSCRIPT", false, item.documentId(), java.time.OffsetDateTime.now().toString(), item.curriculum(), item.gradingScale(), item.academicYear(), item.examination(), item.letterGrade()));
         }
         existing.stream().filter(StudentSubjectAchievementDto::verified).forEach(s -> merged.put(s.subjectName().toLowerCase(Locale.ROOT), s));
         return writeJson(new ArrayList<>(merged.values()));
     }
 
     private boolean sameContext(StudentSubjectAchievementDto a, StudentSubjectAchievementDto b) {
-        return java.util.Objects.equals(a.curriculum(), b.curriculum()) && java.util.Objects.equals(a.gradingScale(), b.gradingScale())
+        return java.util.Objects.equals(a.letterGrade(), b.letterGrade()) && java.util.Objects.equals(a.curriculum(), b.curriculum()) && java.util.Objects.equals(a.gradingScale(), b.gradingScale())
                 && java.util.Objects.equals(a.academicYear(), b.academicYear()) && java.util.Objects.equals(a.examination(), b.examination());
     }
 
@@ -1254,8 +1331,8 @@ public class StudentService {
         if (file == null || file.isEmpty()) throw new IllegalArgumentException("File is required");
         if (file.getSize() > (5 * 1024 * 1024)) throw new IllegalArgumentException("File must be under 5MB");
         String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase(Locale.ROOT);
-        if (!(name.endsWith(".pdf") || name.endsWith(".doc") || name.endsWith(".docx"))) {
-            throw new IllegalArgumentException("Supported file types: pdf, doc, docx");
+        if (!(name.endsWith(".pdf") || name.endsWith(".doc") || name.endsWith(".docx") || name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png"))) {
+            throw new IllegalArgumentException("Supported file types: pdf, doc, docx, jpg, png");
         }
     }
 

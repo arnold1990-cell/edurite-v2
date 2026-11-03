@@ -8,9 +8,13 @@ public record CareerAdviceResponse(
         Boolean premiumUnlocked,
         Integer careerSuggestionLimit,
         Boolean careerSuggestionsLimited,
-        String upgradeMessage
+        String upgradeMessage,
+        String academicProfileVersion
 ) {
 
+    public CareerAdviceResponse(List<RecommendedCareer> recommendedCareers, String planCode, Boolean premiumUnlocked, Integer careerSuggestionLimit, Boolean careerSuggestionsLimited, String upgradeMessage) {
+        this(recommendedCareers, planCode, premiumUnlocked, careerSuggestionLimit, careerSuggestionsLimited, upgradeMessage, null);
+    }
     public CareerAdviceResponse(List<RecommendedCareer> recommendedCareers) {
         this(recommendedCareers, null, null, null, null, null);
     }

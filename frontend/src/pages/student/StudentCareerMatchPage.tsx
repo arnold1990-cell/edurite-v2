@@ -325,8 +325,10 @@ function CareerMatches() {
               )}
               {ai.result && (
                 <p>
-                  {ai.result.saved
-                    ? "Saved report generated on "
+                  {ai.result.historical
+                    ? "Earlier successful report generated on "
+                    : ai.result.saved
+                      ? "Saved report generated on "
                     : "Generated in this session on "}
                   {new Date(ai.result.generatedAt).toLocaleString()}.
                 </p>
@@ -413,9 +415,11 @@ function CareerMatches() {
               <Link className="cg-text-link" to="/student/subscription">
                 View plan and usage
               </Link>
-              <Link className="cg-text-link" to="/auth/login">
-                Sign in again
-              </Link>
+              {ai.errorCategory === "AUTH" && (
+                <Link className="cg-text-link" to="/auth/login">
+                  Sign in again
+                </Link>
+              )}
             </div>
           </div>
         )}

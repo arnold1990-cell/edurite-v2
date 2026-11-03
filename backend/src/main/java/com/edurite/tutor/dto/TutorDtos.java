@@ -13,7 +13,17 @@ public final class TutorDtos {
     public record TutorAskRequest(
             UUID sessionId,
             @NotBlank @Size(max = 80) String subject,
-            @NotBlank @Size(max = 5000) String question
+            @NotBlank @Size(max = 5000) String question,
+            @Size(max = 120) String clientMessageId
+    ) {
+        public TutorAskRequest(UUID sessionId, String subject, String question) {
+            this(sessionId, subject, question, null);
+        }
+    }
+
+    public record TutorSessionUpdateRequest(
+            @Size(max = 255) String title,
+            @Size(max = 80) String subject
     ) {
     }
 
@@ -27,7 +37,10 @@ public final class TutorDtos {
             UUID id,
             String sender,
             String message,
-            OffsetDateTime createdAt
+            OffsetDateTime createdAt,
+            String status,
+            String errorCode,
+            String clientMessageId
     ) {
     }
 
@@ -36,6 +49,7 @@ public final class TutorDtos {
             String subject,
             String title,
             OffsetDateTime lastMessageAt,
+            OffsetDateTime updatedAt,
             List<TutorMessageResponse> messages
     ) {
     }

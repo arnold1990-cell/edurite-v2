@@ -1,7 +1,7 @@
 import { StudentRedirect } from '@/routes/StudentRedirect';
 import { StudentAssessment } from '@/components/student/career/StudentAssessment';
 import { ProfileAssociationButton } from '@/components/student/profile/ProfileAssociations';
-import { selectExtractedResult, validateAcademicResults } from './academicResults';
+import { selectExtractedResult, validateAcademicResults, isNscCurriculum, formatAcademicResult } from './academicResults';
 import { PendingPaymentNotice } from '@/features/subscriptions/access';
 import { calculateNscLevel } from './roadmapAps.utils';
 import { useSubjectCatalogue } from '@/hooks/useSubjectCatalogue';
@@ -128,7 +128,7 @@ const getInitials = (firstName?: string, lastName?: string) => `${(firstName?.[0
 const toSubjectRow = (item?: StudentSubjectAchievement | null): StudentSubjectAchievement => ({
   ...item,
   subjectName: item?.subjectName ?? '',
-  achievementLevel: item?.markPercentage != null ? calculateNscLevel(item.markPercentage) : item?.achievementLevel ?? null,
+  achievementLevel: item?.markPercentage != null && isNscCurriculum(item.curriculum) ? calculateNscLevel(item.markPercentage) : item?.achievementLevel ?? null,
 });
 
 const parseProgrammeChecks = (requirements: string[] = [], subjectNames: string[] = []): ProgrammeRequirementCheck[] => {
@@ -161,48 +161,18 @@ const evaluateProgrammeQualification = (
   alternatives: string[],
   subjectNames: string[] = selectedSubjects.map(s => s.subjectName),
 ): ProgrammeQualificationEvaluation => {
-  const studentMap = new Map(
-    selectedSubjects
-      .filter((item) => item.subjectName)
-      .map((item) => [normalizeSubject(item.subjectName), item.achievementLevel ?? null]),
-  );
-  const parsedChecks = parseProgrammeChecks(programme.admissionRequirements ?? [], subjectNames);
-  const missingRequirements: string[] = [];
-  const weakSubjects: string[] = [];
-  const improvementSuggestions: string[] = [];
-
-  parsedChecks.forEach((check) => {
-    const level = studentMap.get(normalizeSubject(check.subjectName));
-    if (!level) {
-      missingRequirements.push(`${check.subjectName} requires Level ${check.minLevel}, but it is not selected in your report-card subjects.`);
-      improvementSuggestions.push(`Add ${check.subjectName} and target at least Level ${check.minLevel}.`);
-      return;
-    }
-    if (level < check.minLevel) {
-      weakSubjects.push(`${check.subjectName}: Level ${level} (required Level ${check.minLevel})`);
-      improvementSuggestions.push(`Improve ${check.subjectName} from Level ${level} to Level ${check.minLevel} or higher.`);
-    }
-  });
-
-  const dedupedImprovements = Array.from(new Set(improvementSuggestions));
-  const qualifies = parsedChecks.length ? (missingRequirements.length === 0 && weakSubjects.length === 0) : null;
-  let qualificationMessage = 'Requirement details were not explicit enough for strict subject-level matching.';
-  if (qualifies === true) {
-    qualificationMessage = 'You currently meet the parsed subject-level requirements from available admission criteria.';
-  } else if (qualifies === false) {
-    qualificationMessage = `You do not currently qualify based on your selected subjects and levels: ${[...missingRequirements, ...weakSubjects].join(' ')}`;
-  }
-
+  // AI prose is not an authoritative, complete institution rule set.
+  // Verified programme checks are performed by the shared backend eligibility service.
   return {
     programmeName: programme.name,
     university: programme.university,
     admissionRequirements: programme.admissionRequirements ?? [],
-    parsedChecks,
-    qualifies,
-    qualificationMessage,
-    missingRequirements,
-    weakSubjects,
-    improvementSuggestions: dedupedImprovements,
+    parsedChecks: [],
+    qualifies: null,
+    qualificationMessage: 'Eligibility unverified. Check current institutional programme requirements, APS rule, Life Orientation treatment and additional selection conditions in Academic Readiness.',
+    missingRequirements: [],
+    weakSubjects: [],
+    improvementSuggestions: [],
     alternatives,
   };
 };
@@ -675,17 +645,12 @@ export const StudentMySchoolPage = () => {
 };
 export const StudentProfilePage = () => {
   const catalogue = useSubjectCatalogue();
-  const transcripts = useAppQuery({ queryKey: ['student-transcripts'], queryFn: () => apiClient.get<Array<{ documentId: string; extraction: { message: string; grade?: string; year?: string; subjects: StudentSubjectAchievement[] }; verifiedAt?: string }>>('/student/transcripts').then(r => r.data) });
+  const transcripts = useAppQuery({ queryKey: ['student-transcripts'], queryFn: () => apiClient.get<Array<{ documentId: string; originalFilename?: string; extraction: { message: string; status?: string; errorCode?: string; requestId?: string; learnerName?: string; qualification?: string; school?: string; passOutcome?: string; grade?: string; year?: string; subjects: StudentSubjectAchievement[] }; verifiedAt?: string }>>('/student/transcripts').then(r => r.data) });
   const qc = useQueryClient();
   const { user, syncStudentProfileState } = useAuth();
   const profile = useAppQuery({ queryKey: ['me'], queryFn: studentService.getMe });
   const linkedSchool = useAppQuery({ queryKey: ['student', 'my-school', 'status'], queryFn: schoolService.getMySchoolStatus, staleTime: 60_000 });
-  const recommendations = useAppQuery({
-    queryKey: ['profile-ai-recommendations-fallback'],
-    queryFn: recommendationService.mine,
-    enabled: Boolean(user?.id),
-    staleTime: 5 * 60_000,
-  });
+
   const savedProfiles = useAppQuery({ queryKey: ['me', 'saved-profiles'], queryFn: studentService.listSavedProfiles });
   const draftDirty = useRef(false);
   const academicBaseline = useRef<StudentSubjectAchievement[]>([]);
@@ -709,6 +674,8 @@ export const StudentProfilePage = () => {
     qc.invalidateQueries({ queryKey: ['ai-guidance-university-sources'] });
     qc.invalidateQueries({ queryKey: ['career-roadmap-career-match'] });
     qc.invalidateQueries({ queryKey: ['student-transcripts'] });
+    qc.invalidateQueries({ queryKey: ['career-intelligence'] });
+    qc.invalidateQueries({ queryKey: ['career-research'] });
     qc.invalidateQueries({ queryKey: ['profile-ai-recommendations-fallback'] });
     qc.invalidateQueries({ queryKey: ['study-recommendations'] });
     qc.invalidateQueries({ queryKey: ['dashboard-learning-recommended'] });
@@ -815,7 +782,32 @@ export const StudentProfilePage = () => {
 
   const transcriptUpload = useMutation({
     mutationFn: (file: File) => studentService.uploadTranscript(file),
+    onMutate: () => { retryTranscriptExtraction.reset(); },
     onSuccess: (updatedProfile) => {
+      qc.setQueryData(['me'], updatedProfile);
+      if (!draftDirty.current) {
+        academicBaseline.current = updatedProfile.subjectAchievements ?? [];
+        setFormState(toFormState(updatedProfile));
+        setSubjectRows(toSubjectRows(updatedProfile));
+      }
+      syncStudentProfileState({
+        profileCompleted: updatedProfile.profileCompleted,
+        profileCompleteness: updatedProfile.profileCompleteness,
+      });
+      invalidateProfileDerivedQueries();
+    },
+  });
+
+  const retryTranscriptExtraction = useMutation({
+    mutationFn: (documentId: string) => studentService.retryTranscriptExtraction(documentId),
+    onMutate: () => { transcriptUpload.reset(); },
+    onSuccess: (updatedProfile) => {
+      qc.setQueryData(['me'], updatedProfile);
+      if (!draftDirty.current) {
+        academicBaseline.current = updatedProfile.subjectAchievements ?? [];
+        setFormState(toFormState(updatedProfile));
+        setSubjectRows(toSubjectRows(updatedProfile));
+      }
       syncStudentProfileState({
         profileCompleted: updatedProfile.profileCompleted,
         profileCompleteness: updatedProfile.profileCompleteness,
@@ -867,12 +859,14 @@ export const StudentProfilePage = () => {
   );
   const subjectSelectionHeading = isFetGrade(selectedGrade) ? 'FET Subject Selection' : 'Subject Selection';
   const subjectPlaceholder = isFetGrade(selectedGrade) ? 'Select FET subject' : 'Select subject';
-  const interests = parseList(value('interests')).join(', ');
-  const targetProgram = value('careerGoals').trim() || interests;
-  const qualificationLevel = value('qualificationLevel').trim();
+  const confirmedSubjects = profile.data?.subjectAchievements ?? [];
+  const guidanceGrade = profile.data?.selectedGrade ?? '';
+  const interests = (profile.data?.interests ?? []).join(', ');
+  const targetProgram = profile.data?.careerGoals?.trim() || interests;
+  const qualificationLevel = profile.data?.qualificationLevel?.trim() ?? '';
 
-  const profileReadinessMessage = !selectedGrade || normalizedSubjects.length === 0
-    ? 'Select your grade and at least one report-card subject with achievement level to generate qualification readiness.'
+  const profileReadinessMessage = !guidanceGrade || confirmedSubjects.length === 0
+    ? 'Save your grade and academic results to the active profile before generating qualification readiness.'
     : !qualificationLevel || !targetProgram
       ? 'Complete qualification level and career goals/interests to generate AI guidance.'
       : null;
@@ -888,13 +882,13 @@ export const StudentProfilePage = () => {
   }, [isPremiumStudent, profileReadinessMessage, guidanceRefresh, profile.isLoading]);
 
   const aiPreview = useAppQuery({
-    queryKey: ['profile-ai-readiness', guidanceRefresh, profile.data?.id, selectedGrade, qualificationLevel, targetProgram, interests, normalizedSubjects.map((item) => `${item.subjectName}:${item.achievementLevel ?? ''}`).join('|')],
+    queryKey: ['profile-ai-readiness', guidanceRefresh, profile.data?.id, guidanceGrade, qualificationLevel, targetProgram, interests, JSON.stringify(confirmedSubjects)],
     enabled: isPremiumStudent && guidanceRefresh > 0 && !profileReadinessMessage,
     queryFn: () => aiGuidanceService.analyseUniversitySources({
       urls: [],
       targetProgram,
       careerInterest: interests,
-      qualificationLevel: `${qualificationLevel} | ${selectedGrade}`,
+      qualificationLevel: `${qualificationLevel} | ${guidanceGrade}`,
       maxRecommendations: 6,
     }),
     retry: false,
@@ -905,9 +899,9 @@ export const StudentProfilePage = () => {
   const qualificationEvaluations = useMemo<ProgrammeQualificationEvaluation[]>(() => {
     if (!aiPreview.data?.recommendedProgrammes?.length) return [];
     const alternatives = (aiPreview.data.recommendedCareers ?? []).map((career) => career.name).filter(Boolean).slice(0, 5);
-    return aiPreview.data.recommendedProgrammes.slice(0, 6).map((programme) => evaluateProgrammeQualification(programme, normalizedSubjects, alternatives, catalogue.data?.map(s => s.name)));
-  }, [aiPreview.data, normalizedSubjects]);
-  const fallbackCareerRecommendations = recommendations.data?.suggestedCareers?.slice(0, 5) ?? [];
+    return aiPreview.data.recommendedProgrammes.slice(0, 6).map((programme) => evaluateProgrammeQualification(programme, confirmedSubjects, alternatives, catalogue.data?.map(s => s.name)));
+  }, [aiPreview.data, confirmedSubjects]);
+
   const aiStatus = aiPreview.data?.status;
   const aiWarningMessage = aiPreview.data?.warningMessage ?? null;
 
@@ -916,26 +910,28 @@ export const StudentProfilePage = () => {
   const missingRequirementsCount = qualificationEvaluations.reduce((count, item) => count + item.missingRequirements.length + item.weakSubjects.length, 0);
 
   const profileCompleteness = profile.data?.profileCompleteness ?? 0;
-  const averageAchievementLevel = normalizedSubjects.length
-    ? normalizedSubjects.reduce((sum, item) => sum + (item.achievementLevel ?? 0), 0) / normalizedSubjects.length
-    : 0;
-  const academicReadinessScore = Math.min(
-    100,
-    (selectedGrade ? 25 : 0)
-      + Math.min(35, normalizedSubjects.length * 5)
-      + Math.round((averageAchievementLevel / 7) * 40),
-  );
   const qualificationReadinessScore = evaluatedProgrammes.length
     ? Math.round((qualifiesCount / evaluatedProgrammes.length) * 100)
-    : 0;
+    : null;
   const documentCompletenessScore = Math.round(((profile.data?.cvFileUrl ? 1 : 0) + (profile.data?.transcriptFileUrl ? 1 : 0)) * 50);
 
   const savedProfileDetailById = useMemo(() => new Map((savedProfileDetails.data ?? []).map((item) => [item.id, item])), [savedProfileDetails.data]);
   const setSubjectField = (index: number, patch: Partial<StudentSubjectAchievement>) => {
     update.reset();
     draftDirty.current = true;
-    if ('markPercentage' in patch) patch.achievementLevel = calculateNscLevel(patch.markPercentage);
-    setSubjectRows((current) => current.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)));
+    setSubjectRows(current => current.map((row, rowIndex) => {
+      if (rowIndex !== index) return row;
+      const next = { ...row, ...patch };
+      if ('letterGrade' in patch && patch.letterGrade) { next.markPercentage = null; next.achievementLevel = null; }
+      if ('markPercentage' in patch || 'curriculum' in patch) {
+        if (next.markPercentage != null) {
+          next.letterGrade = null;
+          next.achievementLevel = isNscCurriculum(next.curriculum) ? calculateNscLevel(next.markPercentage) : null;
+        } else if ('markPercentage' in patch) next.achievementLevel = null;
+      }
+      if ('achievementLevel' in patch && patch.achievementLevel != null) next.letterGrade = null;
+      return next;
+    }));
   };
   const addSubjectRow = () => { draftDirty.current = true; setSubjectRows((current) => [...current, { subjectName: '', achievementLevel: null }]); };
   const removeSubjectRow = (index: number) => {
@@ -984,13 +980,17 @@ export const StudentProfilePage = () => {
     {transcripts.isLoading && <p role="status">Loading extraction history...</p>}
     {transcripts.isError && <p role="alert">Could not load extraction results. <button onClick={() => transcripts.refetch()}>Retry</button></p>}
     {transcripts.data?.slice(-1).map(item => <div key={item.documentId}>
-      <p>{item.extraction.message}</p><p>{item.extraction.grade} {item.extraction.year}</p>
+      <p role="status">{item.extraction.message}</p>
+      <p>{item.extraction.grade} {item.extraction.year}</p>
+      <p>Learner: {item.extraction.learnerName || 'Not read'} | Qualification: {item.extraction.qualification || 'Not stated'} | School: {item.extraction.school || 'Not stated'} | Stated outcome: {item.extraction.passOutcome || 'Not stated'}</p>
+      {(item.extraction.qualification || item.extraction.school) && <button type="button" className="underline" onClick={() => setForm(current => ({ ...current, qualificationLevel: item.extraction.qualification || current.qualificationLevel, schoolName: item.extraction.school || current.schoolName }))}>Use certificate qualification and school in my draft</button>}
+      {item.extraction.status === 'RETRY_REQUIRED' && <p>Retry from Documents by selecting the same file. It will reuse this document record.</p>}
       {item.extraction.grade && <button type="button" className="underline" onClick={() => setForm(current => ({ ...current, selectedGrade: item.extraction.grade! }))}>Use report grade</button>}
       <p>Choose each result to include. Replacing a mark is explicit; you can correct it in the form before saving.</p>
       {item.extraction.subjects.map(subject => {
         const existing = subjectRows.find(row => row.subjectName.toLowerCase() === subject.subjectName.toLowerCase());
         return <div key={subject.subjectName} className="mt-3 rounded border p-3">
-          <strong>{subject.subjectName}</strong>: extracted {subject.markPercentage}%
+          <strong>{subject.subjectName}</strong>: extracted {formatAcademicResult(subject)}
           {existing && <span> | Current draft: {existing.markPercentage != null ? `${existing.markPercentage}%` : `Level ${existing.achievementLevel ?? 'not set'}`}</span>}
           <button type="button" className="ml-3 underline" disabled={existing?.verified || update.isPending} onClick={() => reviewExtraction(subject)}>{existing ? 'Use extracted result instead' : 'Add extracted result'}</button>
           {existing?.verified && <p>Verified results require administrator review to change.</p>}
@@ -1002,10 +1002,12 @@ export const StudentProfilePage = () => {
   </section>;
   const academicContent = <fieldset disabled={update.isPending} className="space-y-4">
     <section className="ep-form-card" aria-label="Saved academic results"><h3>Saved subjects and marks</h3>
-      {(p.subjectAchievements ?? []).length ? <ul>{p.subjectAchievements?.map(subject => <li key={subject.subjectName}>{subject.subjectName}: {subject.markPercentage != null ? `${subject.markPercentage}%` : `Level ${subject.achievementLevel ?? 'not set'}`} {[subject.curriculum, subject.gradingScale, subject.academicYear, subject.examination].filter(Boolean).join(' | ')}</li>)}</ul> : <p>No saved results yet. Add subjects below and save your profile.</p>}
+      {(p.subjectAchievements ?? []).length ? <ul>{p.subjectAchievements?.map(subject => <li key={subject.subjectName}>{subject.subjectName}: {formatAcademicResult(subject)} {[subject.curriculum, subject.gradingScale, subject.academicYear, subject.examination].filter(Boolean).join(' | ')}</li>)}</ul> : <p>No saved results yet. Add subjects below and save your profile.</p>}
       <Link to="/student/profile?section=documents">Upload an academic document</Link>
     </section>
     {extractionReview}
+    <p>Enter and save results below even when document extraction is unavailable. Guidance uses the saved active profile; extracted readings remain a draft until you select and save them.</p>
+    <datalist id="academic-curricula">{['NSC', 'CAPS', 'IEB', 'BGCSE', 'ZIMSEC', 'IGCSE', 'A Levels', 'IB', 'Other'].map(name => <option key={name} value={name} />)}</datalist>
     <article className="ep-form-card"><h3>Academic Information</h3><div className="ep-editor-fields">
       <label className="ep-field"><span>School</span><Input maxLength={200} value={value('schoolName')} onChange={event => setForm(current => ({ ...current, schoolName: event.target.value }))} /><small>Profile information only. School access still requires approval.</small></label>
       <label className="ep-field"><span>Grade</span><select value={value('selectedGrade')} onChange={(event) => setForm((current) => ({ ...current, selectedGrade: event.target.value }))}><option value="">Select grade</option>{STUDENT_GRADES.map((grade) => <option key={grade} value={grade}>{grade}</option>)}</select></label>
@@ -1027,9 +1029,11 @@ export const StudentProfilePage = () => {
             <label className="space-y-1 text-sm font-medium text-slate-700">Subject
               <select aria-label="Subject" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none transition focus:ring-2 focus:ring-primary-500" disabled={row.verified} value={row.subjectName} onChange={(e) => setSubjectField(index, { subjectName: e.target.value })}>
                 <option value="">{subjectPlaceholder}</option>
+                {row.subjectName && !currentSubjectOptions.includes(row.subjectName) && <option value={row.subjectName}>{row.subjectName}</option>}
                 {currentSubjectOptions.map((subject) => <option key={subject} value={subject} disabled={selectedElsewhere.has(subject)}>{subject}</option>)}
               </select>
             </label>
+            {(!isNscCurriculum(row.curriculum) || catalogue.isError) && <label className="ep-field"><span>Subject as printed on report</span><Input aria-label="Subject as printed on report" maxLength={200} disabled={row.verified} value={row.subjectName} onChange={event => setSubjectField(index, { subjectName: event.target.value })} /></label>}
             <label className="space-y-1 text-sm font-medium text-slate-700">Achievement level
               <select aria-label="Achievement level" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none transition focus:ring-2 focus:ring-primary-500" disabled={row.verified || row.markPercentage != null} value={row.achievementLevel ?? ''} onChange={(e) => setSubjectField(index, { achievementLevel: e.target.value ? Number(e.target.value) : null })}>
                 <option value="">Select level</option>
@@ -1037,12 +1041,13 @@ export const StudentProfilePage = () => {
               </select>
             </label>
             <label className="ep-field"><span>Mark (%)</span><Input type="number" min={0} max={100} disabled={row.verified} value={row.markPercentage ?? ''} onChange={e => setSubjectField(index, { markPercentage: e.target.value === '' ? null : Number(e.target.value) })} /><small>{row.verified ? 'Verified transcript ? protected result' : row.source === 'TRANSCRIPT' ? 'Extracted transcript ? awaiting review' : 'Manual entry'}</small></label>
-            {(['curriculum', 'gradingScale', 'academicYear', 'examination'] as const).map(field => <label className="ep-field" key={field}><span>{{ curriculum: 'Curriculum', gradingScale: 'Grading scale', academicYear: 'Academic year', examination: 'Examination / term' }[field]}</span><Input disabled={row.verified} value={row[field] ?? ''} placeholder={{ curriculum: 'e.g. CAPS', gradingScale: 'e.g. NSC percentage', academicYear: 'e.g. 2026', examination: 'e.g. Final examination' }[field]} onChange={event => setSubjectField(index, { [field]: event.target.value || null })}/></label>)}
+            <label className="ep-field"><span>Letter grade</span><Input aria-label="Letter grade" maxLength={2} disabled={row.verified} value={row.letterGrade ?? ''} placeholder="e.g. A*, B, U" onChange={event => setSubjectField(index, { letterGrade: event.target.value.toUpperCase() || null })} /><small>Copied exactly; never converted to a percentage or NSC level.</small></label>
+            {(['curriculum', 'gradingScale', 'academicYear', 'examination'] as const).map(field => <label className="ep-field" key={field}><span>{{ curriculum: 'Curriculum', gradingScale: 'Grading scale', academicYear: 'Academic year', examination: 'Examination / term' }[field]}</span><Input list={field === 'curriculum' ? 'academic-curricula' : undefined} disabled={row.verified} value={row[field] ?? ''} placeholder={{ curriculum: 'e.g. CAPS', gradingScale: 'e.g. NSC percentage', academicYear: 'e.g. 2026', examination: 'e.g. Final examination' }[field]} onChange={event => setSubjectField(index, { [field]: event.target.value || null })}/></label>)}
             <Button type="button" aria-label={`Remove subject ${index + 1}`} className="bg-rose-600 hover:bg-rose-500" onClick={() => removeSubjectRow(index)} disabled={subjectRows.length === 1 || row.verified}>Remove<span className="sr-only"> subject {index + 1}</span></Button>
           </div>;
         })}
       </div>
-      <p className="mt-2 text-xs text-slate-500">Achievement levels follow the NSC scale from Level 1 to Level 7. Keep the curriculum and report context with each result.</p>
+      <p className="mt-2 text-xs text-slate-500">Select the curriculum on your report. NSC percentages can calculate NSC levels; letter grades and other curricula are kept separate. Keep the grading scale and examination context with each result.</p>
     </article>
   </fieldset>;
   const readinessContent = (    <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md">
@@ -1050,8 +1055,8 @@ export const StudentProfilePage = () => {
       <div className={`mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-2 ${isPremiumStudent ? 'xl:grid-cols-4 2xl:grid-cols-5' : ''}`}>
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3"><p className="text-xs uppercase tracking-wide text-slate-500">Profile completeness</p><p className="mt-1 text-xl font-semibold text-slate-900">{profileCompleteness}%</p></div>
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3"><p className="text-xs uppercase tracking-wide text-slate-500">Missing requirements</p><p className="mt-1 text-xl font-semibold text-slate-900">{missingRequirementsCount}</p></div>
-        {isPremiumStudent ? <div className="rounded-xl border border-slate-200 bg-slate-50 p-3"><p className="text-xs uppercase tracking-wide text-slate-500">Academic readiness</p><p className="mt-1 text-xl font-semibold text-slate-900">{academicReadinessScore}%</p></div> : null}
-        {isPremiumStudent ? <div className="rounded-xl border border-slate-200 bg-slate-50 p-3"><p className="text-xs uppercase tracking-wide text-slate-500">Qualification readiness</p><p className="mt-1 text-xl font-semibold text-slate-900">{qualificationReadinessScore}%</p></div> : null}
+        {isPremiumStudent ? <div className="rounded-xl border border-slate-200 bg-slate-50 p-3"><p className="text-xs uppercase tracking-wide text-slate-500">Confirmed subject results</p><p className="mt-1 text-xl font-semibold text-slate-900">{confirmedSubjects.length}</p></div> : null}
+        {isPremiumStudent ? <div className="rounded-xl border border-slate-200 bg-slate-50 p-3"><p className="text-xs uppercase tracking-wide text-slate-500">Qualification readiness</p><p className="mt-1 text-xl font-semibold text-slate-900">{qualificationReadinessScore == null ? 'Insufficient information' : `${qualificationReadinessScore}% (provisional)`}</p></div> : null}
         {isPremiumStudent ? <div className="rounded-xl border border-slate-200 bg-slate-50 p-3"><p className="text-xs uppercase tracking-wide text-slate-500">Document completeness</p><p className="mt-1 text-xl font-semibold text-slate-900">{documentCompletenessScore}%</p></div> : null}
       </div>
     </article>);
@@ -1065,6 +1070,7 @@ export const StudentProfilePage = () => {
           <Button type="button" onClick={() => setGuidanceRefresh((count) => count + 1)} disabled={Boolean(profileReadinessMessage) || aiPreview.isFetching}>{aiPreview.isFetching ? 'Analyzing...' : 'Refresh guidance'}</Button>
         </div>
 
+        <p className="text-sm text-slate-600">This preview uses confirmed results from your active profile. It is provisional; admission eligibility requires verified programme requirements and compatible grading systems.</p>
         {profileReadinessMessage ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{profileReadinessMessage}</div> : null}
         {!profileReadinessMessage && aiPreview.isLoading ? <LoadingState message="Analyzing your qualification readiness..." detail="Matching your grade, subjects, and levels against available admission requirements." /> : null}
         {!profileReadinessMessage && aiPreview.isError ? <ErrorState message="Could not generate qualification readiness right now. Please try again shortly." /> : null}
@@ -1092,14 +1098,7 @@ export const StudentProfilePage = () => {
             )) : (
               <article className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
                 <p className="text-sm text-slate-600">No qualification programmes were returned yet. Refresh guidance after updating your profile details.</p>
-                {fallbackCareerRecommendations.length ? (
-                  <div className="mt-3">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Fallback career recommendations</p>
-                    <ul className="mt-2 ml-5 list-disc text-sm text-slate-700">
-                      {fallbackCareerRecommendations.map((career) => <li key={career.id}>{career.title}</li>)}
-                    </ul>
-                  </div>
-                ) : null}
+
               </article>
             )}
           </div>
@@ -1112,21 +1111,31 @@ export const StudentProfilePage = () => {
         <Link to="/student/subscription" className="mt-2 inline-block text-sm font-semibold text-primary-700 hover:text-primary-600">View plans</Link>
       </article>
     )}</>;
+  const latestTranscript = transcripts.data?.slice(-1)[0];
+  const extractionStatus = latestTranscript?.extraction?.status ?? null;
+  const extractionFailed = extractionStatus === 'RETRY_REQUIRED';
+  const transcriptBusy = transcriptUpload.isPending || retryTranscriptExtraction.isPending;
+  const transcriptMessage = transcriptUpload.isPending ? 'Uploading transcript and extracting academic results...'
+    : retryTranscriptExtraction.isPending ? 'Retrying transcript extraction...'
+    : retryTranscriptExtraction.isError ? retryTranscriptExtraction.error?.message || 'Could not retry extraction right now. Saved marks were not changed.'
+    : transcriptUpload.isError ? transcriptUpload.error?.message || 'Could not upload your document. Please try again.'
+    : (transcriptUpload.isSuccess || retryTranscriptExtraction.isSuccess) && transcripts.isFetching ? 'Loading extraction outcome...'
+    : latestTranscript?.extraction.message;
   const documentsContent = (    <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md">
       <h3 className="text-lg font-semibold text-slate-900">Documents</h3><p className="text-sm">Your transcript satisfies the academic document requirement. A CV is optional.</p>
-      {transcripts.data?.slice(-1).map(item => <section key={item.documentId} className="mt-3 rounded border p-3"><p role="status">{item.extraction.message}</p><p>{item.extraction.grade} {item.extraction.year}</p>{item.verifiedAt && <p>Verified transcript</p>}<ul>{item.extraction.subjects.map(subject => <li key={subject.subjectName}>{subject.subjectName}: {subject.markPercentage}%</li>)}</ul><Link to="/student/profile?section=academic">Review academic results</Link></section>)}
+      {transcripts.data?.slice(-1).map(item => <section key={item.documentId} className="mt-3 rounded border p-3"><p className="text-sm text-slate-600">Transcript file: {item.originalFilename || item.documentId}</p>{!transcriptBusy && item.extraction.errorCode ? <p className="text-xs text-slate-500">Error code: {item.extraction.errorCode}{item.extraction.requestId ? ` · Reference ID: ${item.extraction.requestId}` : ''}</p> : null}<p>{item.extraction.grade} {item.extraction.year}</p>{item.verifiedAt && <p>Verified transcript</p>}<ul>{item.extraction.subjects.map(subject => <li key={subject.subjectName}>{subject.subjectName}: {formatAcademicResult(subject)}</li>)}</ul><Link to="/student/profile?section=academic">Review academic results</Link>{extractionFailed ? <Button type="button" className="mt-3" disabled={retryTranscriptExtraction.isPending || transcriptUpload.isPending} onClick={() => retryTranscriptExtraction.mutate(item.documentId)}>{retryTranscriptExtraction.isPending ? 'Retrying extraction...' : 'Retry extraction'}</Button> : null}</section>)}
       <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-2">
         <label className="block cursor-pointer rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4 transition hover:border-primary-300 hover:bg-primary-50/40">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="font-medium text-slate-800">CV Upload</p>
-              <p className="text-xs text-slate-500">{selectedCvName || documentName(p?.cvFileUrl) || 'Choose PDF/DOC/DOCX'}</p>
+              <p className="text-xs text-slate-500">{selectedCvName || documentName(p?.cvFileUrl) || 'Choose PDF, JPG, PNG or DOCX'}</p>
               <p className={`mt-2 text-xs font-semibold ${p?.cvFileUrl ? 'text-emerald-700' : 'text-slate-500'}`}>{p?.cvFileUrl ? 'Uploaded' : 'Not uploaded yet'}</p>
             </div>
             {p?.cvFileUrl ? <CheckCircle2 className="h-5 w-5 text-emerald-600" /> : <FileUp className="h-5 w-5 text-slate-500" />}
           </div>
           <input
-            type="file" accept=".pdf,.doc,.docx"
+            type="file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
             className="ep-file-input" disabled={cvUpload.isPending || transcriptUpload.isPending}
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -1141,13 +1150,13 @@ export const StudentProfilePage = () => {
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="font-medium text-slate-800">Transcript Upload</p>
-              <p className="text-xs text-slate-500">{selectedTranscriptName || documentName(p?.transcriptFileUrl) || 'Choose PDF/DOC/DOCX'}</p>
+              <p className="text-xs text-slate-500">{selectedTranscriptName || documentName(p?.transcriptFileUrl) || 'Choose PDF, JPG, PNG or DOCX'}</p>
               <p className={`mt-2 text-xs font-semibold ${p?.transcriptFileUrl ? 'text-emerald-700' : 'text-slate-500'}`}>{p?.transcriptFileUrl ? 'Uploaded' : 'Not uploaded yet'}</p>
             </div>
             {p?.transcriptFileUrl ? <CheckCircle2 className="h-5 w-5 text-emerald-600" /> : <FileUp className="h-5 w-5 text-slate-500" />}
           </div>
           <input
-            type="file" accept=".pdf,.doc,.docx"
+            type="file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
             className="ep-file-input" disabled={cvUpload.isPending || transcriptUpload.isPending}
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -1159,9 +1168,10 @@ export const StudentProfilePage = () => {
           />
         </label>
       </div>
-      {(cvUpload.isPending || transcriptUpload.isPending) && <p role="status">Uploading document and extracting results...</p>}
-      {(cvUpload.isSuccess || transcriptUpload.isSuccess) && <p role="status">Document uploaded successfully.</p>}
-      {(cvUpload.isError || transcriptUpload.isError) ? <p className="mt-2 text-sm text-red-600">{(transcriptUpload.error || cvUpload.error)?.message || 'Could not upload your document. Please try again.'}</p> : null}
+      {transcriptMessage && <p role="status">{transcriptMessage}</p>}
+      {cvUpload.isPending && <p role="status">Uploading CV...</p>}
+      {cvUpload.isSuccess && <p role="status">CV uploaded successfully.</p>}
+      {cvUpload.isError ? <p className="mt-2 text-sm text-red-600">{cvUpload.error?.message || 'Could not upload your CV. Please try again.'}</p> : null}
     </article>);
   const savedProfilesContent = (    <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md">
       <h3 className="text-lg font-semibold text-slate-900">Saved Profile Versions</h3>
@@ -1182,7 +1192,7 @@ export const StudentProfilePage = () => {
           const subjectSummary = (details?.profile?.subjectAchievements ?? [])
             .filter((item) => item.subjectName)
             .slice(0, 4)
-            .map((item) => `${item.subjectName} (L${item.achievementLevel ?? '-'})`);
+            .map((item) => `${item.subjectName} (${formatAcademicResult(item)})`);
           return <div key={saved.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 transition hover:bg-white">
             <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
               <div>

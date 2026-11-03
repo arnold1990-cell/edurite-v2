@@ -123,7 +123,7 @@ class StudentServiceTest {
         when(profileRepository.findByUserId(user.getId())).thenReturn(Optional.of(profile));
         when(profileRepository.save(any(StudentProfile.class))).thenAnswer(invocation -> invocation.getArgument(0));
         var request = new StudentProfileUpsertRequest("Test", "Student", null, null, null, null, null,
-                "High School", "Grade 12", List.of(new StudentSubjectAchievementDto("Mathematics", 1, mark, "MANUAL", false, null, null)),
+                "High School", "Grade 12", List.of(new StudentSubjectAchievementDto("Mathematics", null, mark, "MANUAL", false, null, null)),
                 List.of(), List.of(), List.of(), List.of(), null, null);
         var saved = studentService.upsertProfile(principal, request);
         assertThat(saved.subjectAchievements()).first().satisfies(subject -> {
@@ -443,6 +443,21 @@ class StudentServiceTest {
     private StudentSubjectAchievementDto mark(String name, int mark) {
         return new StudentSubjectAchievementDto(name, null, mark, "MANUAL", false, null, null);
     }
+    @Test void manualLetterGradesAndOtherCurriculaRoundTripWithoutNscConversion() {
+        academicProfile();
+        var letter = new StudentSubjectAchievementDto("Physics", null, null, "MANUAL", false, null, null, "IGCSE", "Letter", "2026", "Final", "A*");
+        var percentage = new StudentSubjectAchievementDto("Chemistry", null, 73, "MANUAL", false, null, null, "BGCSE", "Percentage", "2026", "Final");
+        var saved = studentService.upsertProfile(principal, academicRequest(List.of(letter, percentage), List.of()));
+        assertThat(saved.subjectAchievements().getFirst().letterGrade()).isEqualTo("A*");
+        assertThat(saved.subjectAchievements()).allSatisfy(row -> assertThat(row.achievementLevel()).isNull());
+        assertThat(studentService.getProfile(principal).subjectAchievements()).isEqualTo(saved.subjectAchievements());
+    }
+    @Test void conflictingNscLevelIsRejectedInsteadOfSilentlyOverwritten() {
+        academicProfile();
+        var row = new StudentSubjectAchievementDto("Mathematics", 2, 73, "MANUAL", false, null, null);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> studentService.upsertProfile(principal, academicRequest(List.of(row), List.of())))
+            .hasMessageContaining("disagree");
+    }
     @Test void equivalentSubjectsDeduplicateButConflictingMarksFail() {
         academicProfile();
         var saved = studentService.upsertProfile(principal, academicRequest(List.of(mark("Maths", 70), mark("Mathematics", 70)), List.of()));
@@ -501,5 +516,32 @@ class StudentServiceTest {
                 .hasMessageContaining("between 0 and 100");
     }
 
+
+    @Test void certificatePreviewPreservesSavedMarksUntilConfirmationAndDeduplicatesUploads() throws Exception {
+        var profile = academicProfile(); profile.setFirstName("Test"); profile.setLastName("Student");
+        var saved = studentService.upsertProfile(principal, academicRequest(List.of(mark("Mathematics", 70)), List.of()));
+        var extractor = mock(com.edurite.student.service.TranscriptExtractionService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(studentService, "transcriptExtraction", extractor);
+        when(storageService.putObject(anyString(), anyString(), any())).thenReturn("storage://own/report.pdf");
+        var level = new StudentSubjectAchievementDto("isiZulu Home Language", 6, null, "TRANSCRIPT", false, "storage://own/report.pdf", null);
+        var extraction = new com.edurite.student.service.TranscriptExtractionService.Extraction("EXTRACTED", "Invalid optional metadata omitted: school.", "Grade 12", "2026",
+            List.of(mark("Mathematics", 80), level), "Test Student", "National Senior Certificate", null, "Bachelor pass",
+            Map.of("learnerName", .99, "Mathematics", .99, "isiZulu Home Language", .99, "qualification", .99), null, null);
+        when(extractor.extract(any(), anyString())).thenReturn(extraction);
+        var file = new org.springframework.mock.web.MockMultipartFile("file", "report.pdf", "application/pdf", new byte[]{1,2});
+        var populated = studentService.uploadDocument(principal, file, "transcript");
+        assertThat(populated.subjectAchievements()).hasSize(1);
+        assertThat(studentService.transcriptHistory(principal).getFirst().get("extraction").toString()).contains("Invalid optional metadata omitted: school.");
+        assertThat(populated.subjectAchievements().getFirst().markPercentage()).isEqualTo(70);
+        assertThat(studentService.transcriptHistory(principal).getLast().get("extraction").toString()).contains("Review each reading");
+        studentService.uploadDocument(principal, file, "transcript");
+        verify(extractor, org.mockito.Mockito.times(1)).extract(any(), anyString());
+        assertThat(studentService.transcriptHistory(principal)).hasSize(1);
+        assertThat(studentService.getProfile(principal).subjectAchievements()).isEqualTo(populated.subjectAchievements());
+        profile.setFirstName("Different");
+        studentService.uploadDocument(principal, new org.springframework.mock.web.MockMultipartFile("file", "other.pdf", "application/pdf", new byte[]{3}), "transcript");
+        assertThat(studentService.getProfile(principal).subjectAchievements()).isEqualTo(populated.subjectAchievements());
+        assertThat(studentService.transcriptHistory(principal).getLast().get("extraction").toString()).contains("identity");
+    }
 }
 

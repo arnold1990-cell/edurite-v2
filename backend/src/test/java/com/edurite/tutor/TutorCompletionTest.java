@@ -22,6 +22,7 @@ class TutorCompletionTest {
     final StudentProfile student=new StudentProfile();
     final TutorSession session=new TutorSession();
     @BeforeEach void setup() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"usage",mock(com.edurite.subscription.service.AiUsageService.class));
         student.setId(UUID.randomUUID()); student.setSelectedGrade("Grade 10"); student.setSubjectAchievementsJson("[]");
         session.setId(UUID.randomUUID()); session.setSubject("MATHEMATICS"); session.setTitle("Algebra");
         when(context.requireStudent(principal)).thenReturn(student);

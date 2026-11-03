@@ -40,7 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(
-        controllers = {com.edurite.ai.university.UniversityIntelligenceController.class, com.edurite.auth.controller.EmailPasswordRecoveryController.class, AuthController.class, AccountController.class, AiController.class, GoogleOAuthCompatibilityController.class, com.edurite.auth.controller.EmailVerificationController.class},
+        controllers = {com.edurite.ai.research.CareerIntelligenceController.class, com.edurite.ai.university.UniversityIntelligenceController.class, com.edurite.auth.controller.EmailPasswordRecoveryController.class, AuthController.class, AccountController.class, AiController.class, GoogleOAuthCompatibilityController.class, com.edurite.auth.controller.EmailVerificationController.class},
         properties = {
                 "spring.flyway.enabled=false",
                 "spring.jpa.hibernate.ddl-auto=none",
@@ -51,6 +51,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @SuppressWarnings("unused")
 class AuthAndAiSecurityWebMvcTest {
+    @MockitoBean private com.edurite.ai.research.CareerIntelligenceService careerIntelligence;
+    @MockitoBean private com.edurite.security.service.CurrentUserService careerUsers;
+    @MockitoBean private com.edurite.subscription.service.EntitlementService careerEntitlements;
+
+    @Test void careerIntelligenceRequiresAuthentication() throws Exception {
+        for(String prefix:new String[]{"/api/student/", "/api/v1/student/"}) {
+            mockMvc.perform(get(prefix+"career-intelligence").param("kind","ROADMAP")).andExpect(status().isUnauthorized());
+            mockMvc.perform(post(prefix+"career-intelligence").contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnauthorized());
+        }
+        org.mockito.Mockito.verifyNoInteractions(careerIntelligence);
+    }
+    @Test @WithMockUser(roles="TEACHER") void careerIntelligenceRejectsNonStudentRole() throws Exception {
+        mockMvc.perform(get("/api/student/career-intelligence").param("kind","ROADMAP")).andExpect(status().isForbidden());
+        org.mockito.Mockito.verifyNoInteractions(careerIntelligence);
+    }
     @MockitoBean private com.edurite.ai.university.UniversitySourceRegistryService intelligenceRegistry;
     @MockitoBean private com.edurite.ai.university.CrawledUniversityPageRepository intelligencePages;
     @MockitoBean private com.edurite.institution.universityinfo.repository.UniversityProgrammeRepository intelligenceProgrammes;

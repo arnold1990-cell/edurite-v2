@@ -23,8 +23,17 @@ describe('academic results review', () => {
   });
   it('rejects incomplete or invalid rows rather than silently discarding marks', () => {
     expect(() => validateAcademicResults([{ subjectName: '', markPercentage: 75 }])).toThrow('Choose a subject');
-    expect(() => validateAcademicResults([{ subjectName: 'Mathematics' }])).toThrow('percentage or achievement');
+    expect(() => validateAcademicResults([{ subjectName: 'Mathematics' }])).toThrow('percentage, achievement');
     for (const markPercentage of [-1, 101, 75.5, NaN]) expect(() => validateAcademicResults([{ subjectName: 'Mathematics', markPercentage }])).toThrow('whole-number');
     expect(() => validateAcademicResults([{ subjectName: 'Mathematics', markPercentage: 0 }])).not.toThrow();
   });
+});
+
+it('preserves letter grades independently and validates their curriculum', () => {
+  const row = { subjectName: 'Physics', letterGrade: 'A*', curriculum: 'IGCSE' };
+  expect(() => validateAcademicResults([row])).not.toThrow();
+  expect(() => validateAcademicResults([{ ...row, curriculum: '' }])).toThrow('curriculum');
+  expect(() => validateAcademicResults([{ ...row, markPercentage: 90 }])).toThrow('separate');
+  expect(() => validateAcademicResults([{ ...row, letterGrade: 'XYZ' }])).toThrow('letter grade');
+  expect(mergeManualResults([{ ...row, letterGrade: 'B' }], [row])[0].letterGrade).toBe('A*');
 });

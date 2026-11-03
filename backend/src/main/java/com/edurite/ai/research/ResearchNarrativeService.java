@@ -42,6 +42,8 @@ public class ResearchNarrativeService {
                 values.put("subject", s.subjectName());
                 values.put("mark", s.markPercentage());
                 values.put("level", s.achievementLevel());
+                values.put("letterGrade", s.letterGrade());
+                values.put("gradingScale", s.gradingScale());
                 values.put("curriculum", s.curriculum());
                 values.put("examination", s.examination());
                 subjects.add(values);

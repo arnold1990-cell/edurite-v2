@@ -26,5 +26,14 @@ public class TutorSession extends BaseEntity {
 
     @Column(name = "last_message_at")
     private OffsetDateTime lastMessageAt;
+
+    @Column(name = "conversation_summary", columnDefinition = "TEXT")
+    private String conversationSummary;
+
+    @Column(name = "summary_updated_at")
+    private OffsetDateTime summaryUpdatedAt;
+
+    @Column(name = "summary_message_count", nullable = false)
+    private int summaryMessageCount;
 }
 

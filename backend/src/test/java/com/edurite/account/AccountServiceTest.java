@@ -5,11 +5,11 @@ import com.edurite.account.dto.DeleteAccountRequest;
 import com.edurite.account.entity.AccountDeletionAudit;
 import com.edurite.account.repository.AccountDeletionAuditRepository;
 import com.edurite.account.service.AccountService;
+import com.edurite.account.service.PasswordChangeEmailOtpService;
 import com.edurite.auth.config.AuthOtpProperties;
 import com.edurite.auth.dto.AuthResponse;
 import com.edurite.auth.exception.InvalidOtpException;
 import com.edurite.auth.service.AuthService;
-import com.edurite.auth.service.OtpService;
 import com.edurite.common.exception.ResourceConflictException;
 import com.edurite.security.service.CurrentUserService;
 import com.edurite.user.entity.Role;
@@ -47,7 +47,7 @@ class AccountServiceTest {
     @Mock
     private AccountDeletionAuditRepository deletionAuditRepository;
     @Mock
-    private OtpService otpService;
+    private PasswordChangeEmailOtpService passwordChangeEmailOtpService;
     @Mock
     private AuthService authService;
 
@@ -61,7 +61,7 @@ class AccountServiceTest {
                 userRepository,
                 passwordEncoder,
                 deletionAuditRepository,
-                otpService,
+                passwordChangeEmailOtpService,
                 new AuthOtpProperties(true),
                 authService
         );

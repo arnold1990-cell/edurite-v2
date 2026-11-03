@@ -14,6 +14,9 @@ const state = vi.hoisted(() => ({
   profile: undefined as StudentProfile | undefined,
   remaining: 9,
   profileError: false,
+  transcripts: [] as any[],
+  transcriptError: false,
+  aps: undefined as any,
   profilePending: false,
   accessError: false,
   evidence: [] as string[],
@@ -77,10 +80,10 @@ vi.mock("@/hooks/useAppQuery", () => ({
                 inputsUsed: state.evidence,
               }
             : queryKey[0] === "student-transcripts"
-              ? []
-              : undefined,
+              ? state.transcripts
+              : queryKey[0] === "student-aps-profile" ? state.aps : undefined,
       isPending: queryKey[0] === "me" && state.profilePending,
-      isError: queryKey[0] === "me" && state.profileError,
+      isError: (queryKey[0] === "me" && state.profileError) || (queryKey[0] === "student-transcripts" && state.transcriptError),
       refetch: vi.fn(),
     };
   },
@@ -221,6 +224,7 @@ describe("AI Career Guidance generation lifecycle", () => {
     state.savedGrade = {};
     state.remaining = 9;
     state.profileError = false;
+    state.transcripts=[];state.transcriptError=false;state.aps=undefined;
     state.profilePending = false;
     state.accessError = false;
     state.evidence = [];
@@ -254,6 +258,9 @@ describe("AI Career Guidance generation lifecycle", () => {
   it("renders only the compact header, real summary cards and generation action initially", async () => {
     await mount();
     expect(state.generate).not.toHaveBeenCalled();
+    for (const label of ["AI Career Guidance", "Gemini AI", "My Academic Profile", "Transcript Analysis", "AI Analysis Status", "Generate AI Guidance"]) expect(text()).toContain(label);
+    expect(text()).not.toContain("Generate My Career Matches");
+    expect(renderer.root.findAllByProps({"aria-label":"Career Explorer"})).toHaveLength(0);
     expect(text()).toContain("Actual Student");
     expect(text()).toContain("72% average");
     expect(text()).toContain("1 recorded subjects");
@@ -274,6 +281,24 @@ describe("AI Career Guidance generation lifecycle", () => {
       .map((node) => node.props.href);
     expect(links).toContain("/student/documents");
     expect(links).toContain("/student/profile?section=academic");
+  });
+  it("uses the selected transcript and actual APS without treating an old reviewed upload as current", async()=>{
+    state.profile!.transcriptFileUrl="current-document.pdf";
+    state.transcripts=[{documentId:"old.pdf",verifiedAt:"2026-10-01",extraction:{subjects:[],message:"Old upload"}},{documentId:"current-document.pdf",extraction:{subjects:[{subjectName:"Mathematics",markPercentage:72}],message:"Current extraction"}}];
+    state.aps={status:"PROVISIONAL",totalAps:23};
+    await mount();
+    expect(text()).toContain("Results extracted - awaiting review");
+    expect(text()).toContain("Current extraction");expect(text()).not.toContain("Transcript reviewed");
+    expect(text()).toContain("23");expect(text()).toContain("(provisional)");
+    expect(state.generate).not.toHaveBeenCalled();
+  });
+  it("shows reviewed transcript status only from the current student's matched document",async()=>{
+    state.profile!.transcriptFileUrl="reviewed.pdf";
+    state.transcripts=[{documentId:"reviewed.pdf",verifiedAt:"2026-10-01",extraction:{subjects:[],message:"Reviewed by school"}}];
+    await mount();expect(text()).toContain("Transcript reviewed");expect(text()).toContain("Reviewed by school");
+  });
+  it("reports transcript loading failures and exposes retry without claiming an analysis",async()=>{
+    state.transcriptError=true;await mount();expect(text()).toContain("Transcript status unavailable");expect(button("Retry transcript status")).toBeTruthy();expect(text()).not.toContain("Transcript reviewed");
   });
   it("hides results while pending, prevents same-tick duplicate requests and reveals only a valid response", async () => {
     const request = deferred();

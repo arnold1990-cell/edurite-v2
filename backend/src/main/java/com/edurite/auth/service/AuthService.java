@@ -459,7 +459,15 @@ public class AuthService {
     public AuthResponse login(LoginRequest request) {
         User authenticatedUser = authenticateActiveUser(request);
 
-        return transactionTemplate.execute(status -> completePasswordLogin(authenticatedUser.getId()));
+        AuthResponse response = transactionTemplate.execute(status -> completePasswordLogin(authenticatedUser.getId()));
+        // Optional rewards run after session creation commits. A failed reward transaction
+        // must not mark an otherwise successful password login rollback-only.
+        try {
+            gamificationService.awardLoginPoints(authenticatedUser);
+        } catch (RuntimeException ex) {
+            log.warn("[auth] login reward unavailable: type={}", ex.getClass().getSimpleName());
+        }
+        return response;
     }
 
     private AuthResponse completePasswordLogin(UUID userId) {
@@ -470,12 +478,6 @@ public class AuthService {
 
         user.setLastLoginAt(OffsetDateTime.now());
         userRepository.save(user);
-
-        try {
-            gamificationService.awardLoginPoints(user);
-        } catch (RuntimeException ex) {
-            log.warn("[auth] login points award failed userId={} reason={}", user.getId(), ex.getMessage());
-        }
 
         return issueAuthResponse(user);
     }

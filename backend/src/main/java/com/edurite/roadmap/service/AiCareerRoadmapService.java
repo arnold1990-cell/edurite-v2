@@ -1,6 +1,6 @@
 package com.edurite.roadmap.service;
 
-import com.edurite.ai.service.AiProviderOrchestratorService;
+import com.edurite.ai.service.GeminiService;
 import com.edurite.roadmap.dto.CareerRoadmapDtos.CareerOverview;
 import com.edurite.roadmap.dto.CareerRoadmapDtos.CareerRoadmapGenerateRequest;
 import com.edurite.roadmap.dto.CareerRoadmapDtos.CareerRoadmapGenerateResponse;
@@ -19,13 +19,13 @@ import org.springframework.stereotype.Service;
 @Service
 public class AiCareerRoadmapService {
 
-    private final AiProviderOrchestratorService aiProviderOrchestratorService;
+    private final GeminiService aiProviderOrchestratorService;
     private final ObjectMapper objectMapper;
     @org.springframework.beans.factory.annotation.Autowired
     private com.edurite.student.service.ProfileGuidanceContext guidanceContext;
 
     public AiCareerRoadmapService(
-            AiProviderOrchestratorService aiProviderOrchestratorService,
+            GeminiService aiProviderOrchestratorService,
             ObjectMapper objectMapper
     ) {
         this.aiProviderOrchestratorService = aiProviderOrchestratorService;

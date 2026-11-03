@@ -30,9 +30,12 @@ export const featureModulesService = {
   deleteScholarship: (id: string) => apiClient.delete(`/student/scholarship-applications/${id}`),
   motivationLetter: (id: string) => apiClient.post<{ motivationLetterDraft: string }>(`/student/scholarship-applications/${id}/motivation-letter`).then((r) => r.data),
 
+  createTutorChat: (subject: string) => apiClient.post<TutorSession>('/student/tutor/sessions', { subject }).then(r => r.data),
+  updateTutorChat: (id: string, changes: { title?: string; subject?: string }) => apiClient.put<TutorSession>(`/student/tutor/sessions/${id}`, changes).then(r => r.data),
+  deleteTutorChat: (id: string) => apiClient.delete(`/student/tutor/sessions/${id}`),
   tutorSessions: () => apiClient.get<TutorSession[]>('/student/tutor/sessions').then((r) => r.data),
   tutorSession: (id: string) => apiClient.get<TutorSession>(`/student/tutor/sessions/${id}`).then((r) => r.data),
-  askTutor: (payload: { sessionId?: string; subject: string; question: string }) => apiClient.post<TutorAskResponse>('/student/tutor/ask', payload, { timeout: 240000 }).then((r) => r.data),
+  askTutor: (payload: { sessionId?: string; subject: string; question: string; clientMessageId?: string }) => apiClient.post<TutorAskResponse>('/student/tutor/ask', payload, { timeout: 240000 }).then((r) => r.data),
 
   universityApplications: () => apiClient.get<UniversityApplication[]>('/student/university-applications').then((r) => r.data),
   createUniversityApplication: (payload: Partial<UniversityApplication>) => apiClient.post<UniversityApplication>('/student/university-applications', payload).then((r) => r.data),

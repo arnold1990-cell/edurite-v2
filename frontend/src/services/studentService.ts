@@ -16,9 +16,10 @@ export interface ProfileAssociation {
 
 export interface StudentTranscript {
   documentId: string;
+  originalFilename?: string;
   uploadedAt?: string;
   verifiedAt?: string;
-  extraction: { message: string; grade?: string; year?: string; subjects: StudentSubjectAchievement[] };
+  extraction: { status?: string; message: string; grade?: string; year?: string; subjects: StudentSubjectAchievement[]; errorCode?: string; requestId?: string };
 }
 
 export const studentService = {
@@ -44,6 +45,7 @@ export const studentService = {
     formData.append('file', file);
     return apiClient.post<StudentProfile>('/student/profile/transcript', formData, { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => r.data);
   },
+  retryTranscriptExtraction: (documentId: string) => apiClient.post<StudentProfile>('/student/profile/transcript/retry', null, { params: { documentId } }).then((r) => r.data),
   getDashboard: () => apiClient.get<StudentDashboard>('/student/dashboard').then((r) => r.data),
   searchOpportunities: (params?: Record<string, string | number>) => apiClient.get<UnifiedOpportunity[]>('/student/opportunities', { params }).then((r) => r.data),
   saveOpportunity: (type: Exclude<OpportunityType, 'ALL'>, opportunityId: string, title: string) => apiClient.post(`/student/opportunities/${type}/${opportunityId}/save`, { title }),

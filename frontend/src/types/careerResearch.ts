@@ -123,5 +123,13 @@ export interface CareerResearchJob {
   stage?: string;
   updatedAt?: string;
   error?: string;
+  errorCategory?:
+    | "AUTH"
+    | "VALIDATION"
+    | "AI_PROVIDER"
+    | "TIMEOUT"
+    | "INTERRUPTED"
+    | "SYSTEM";
+  historicalReport?: boolean;
   report: CareerResearchReport | null;
 }

@@ -4,6 +4,7 @@ import { StaticRouter } from 'react-router-dom/server';
 import { StudentProfileSectionsPage, StudentCareerGuidancePage, StudentCareerExplorerPage, StudentLearningResourcesPage, StudentFundingPage, StudentInstitutionsPage, StudentProgressPage } from './StudentSectionPages';
 
 vi.mock('@/features/subscriptions/access', () => ({ AccessBadge: () => null }));
+vi.mock('@/components/student/career/CareerDevelopmentWorkspace', () => ({ CareerDevelopmentWorkspace: () => <div data-feature="CareerDevelopmentWorkspace" /> }));
 vi.mock('@/routes/StudentRedirect', () => ({ StudentRedirect: ({ to }: { to: string }) => <div data-redirect={to} /> }));
 
 vi.mock('./StudentPages', () => Object.fromEntries([
@@ -24,8 +25,7 @@ const cases = [
   [StudentProfileSectionsPage, 'profile', 'cv', 'StudentCvBuilderPage'],
   [StudentProfileSectionsPage, 'profile', 'school', 'StudentMySchoolPage'],
   ...['overview', 'academic', 'interests', 'career', 'documents'].map(section => [StudentProfileSectionsPage, 'profile', section, 'StudentProfilePage'] as const),
-  ...['discover', 'career-path', 'learning-path', 'readiness', 'saved'].map(section => [StudentCareerExplorerPage, 'career-explorer', section, 'StudentCareerRoadmapsPage'] as const),
-  [StudentLearningResourcesPage, 'learning', 'tutor', 'StudentAiTutorPage'],
+  ...['discover', 'matches', 'career-path', 'learning-path', 'readiness', 'saved'].map(section => [StudentCareerExplorerPage, 'career-explorer', section, 'CareerDevelopmentWorkspace'] as const),
   ...['centre', 'resources'].map(section => [StudentLearningResourcesPage, 'learning', section, 'StudentLearningCentrePage'] as const),
   [StudentLearningResourcesPage, 'learning', 'study-plan', 'StudentCareerRoadmapsPage'],
   [StudentFundingPage, 'funding', 'opportunities', 'StudentSavedPage'],
@@ -56,7 +56,7 @@ describe('consolidated feature content', () => {
   });
   it('keeps all learning tools discoverable from the overview', () => {
     const html = renderToStaticMarkup(<StaticRouter location="/student/learning"><StudentLearningResourcesPage /></StaticRouter>);
-    for (const section of ['tutor', 'centre', 'study-plan', 'resources']) expect(html).toContain(`learning?section=${section}`);
+    for (const section of ['centre', 'study-plan', 'resources']) expect(html).toContain(`learning?section=${section}`);
     expect(html).not.toContain('learning?section=guidance');
   });
   it.each([StudentCareerExplorerPage, StudentLearningResourcesPage])('preserves old guidance bookmarks through the canonical route', Page => {

@@ -1,4 +1,5 @@
 import { StudentRedirect } from '@/routes/StudentRedirect';
+import { CareerDevelopmentWorkspace } from '@/components/student/career/CareerDevelopmentWorkspace';
 import { SavedResearchStudyOptions } from '@/components/student/guidance/SavedResearchStudyOptions';
 import { recommendationService } from '@/services/recommendationService';
 import { AccessBadge, RequireEntitlement } from '@/features/subscriptions/access';
@@ -57,11 +58,11 @@ export function StudentCareerExplorerPage() {
   if (section === 'guidance') return <StudentRedirect to="/student/career-match" />;
   if (section === 'career-match') return <StudentRedirect to="/student/career-match" />;
   if (section === 'interests') return <StudentRedirect to="/student/career-match?step=assessment" />;
-  return <StudentCareerRoadmapsPage />;
+  return <CareerDevelopmentWorkspace />;
 }
 export function StudentLearningResourcesPage() {
   const section = useSection('overview');
-  if (section === 'tutor') return <StudentAiTutorPage />;
+  if (section === 'tutor') return <StudentRedirect to="/student/tutor" />;
   if (section === 'guidance') return <StudentRedirect to="/student/career-match" />;
   if (section === 'centre' || section === 'resources') return <StudentLearningCentrePage />;
   if (section === 'study-plan') return <StudentCareerRoadmapsPage />;

@@ -153,7 +153,7 @@ public class ProgrammeEligibilityService {
                                     ? "Not recorded"
                                     : subject.markPercentage() != null
                                             ? subject.markPercentage() + "%"
-                                            : "Level " + subject.achievementLevel(),
+                                            : subject.letterGrade() != null ? "Grade " + subject.letterGrade() : "Level " + subject.achievementLevel(),
                             threshold[1],
                             status,
                             subject != null && subject.verified()));

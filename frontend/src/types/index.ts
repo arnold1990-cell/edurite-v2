@@ -60,6 +60,7 @@ export interface StudentProfile {
 export interface StudentSubjectAchievement {
   curriculum?: string | null;
   gradingScale?: string | null;
+  letterGrade?: string | null;
   academicYear?: string | null;
   examination?: string | null;
   source?: "MANUAL" | "TRANSCRIPT";
@@ -321,8 +322,23 @@ export interface ScholarshipApplication {
   updatedAt?: string;
 }
 
-export interface TutorMessage { id?: string; sender: string; message: string; createdAt?: string; }
-export interface TutorSession { id: string; subject: string; title: string; lastMessageAt?: string; messages: TutorMessage[]; }
+export interface TutorMessage {
+  clientMessageId?: string;
+  id?: string;
+  sender: string;
+  message: string;
+  createdAt?: string;
+  status?: 'COMPLETED' | 'FAILED' | 'PENDING' | string;
+  errorCode?: string | null;
+}
+export interface TutorSession {
+  id: string;
+  subject: string;
+  title: string;
+  lastMessageAt?: string;
+  updatedAt?: string;
+  messages: TutorMessage[];
+}
 export interface TutorAskResponse { sessionId: string; subject: string; answer: string; messages: TutorMessage[]; }
 
 export interface UniversityApplication {

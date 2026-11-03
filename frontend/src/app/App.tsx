@@ -17,7 +17,7 @@ import { AboutPage, BursariesPage, BursaryDetailsPage, CareerDetailsPage, Career
 import { PrivacyPolicyPage, TermsAndConditionsPage } from '@/pages/public/PolicyPages';
 import { ForgotPasswordPage, LoginPage, RegisterCompanyPage, RegisterSchoolPage, RegisterStudentPage, ResetPasswordPage, VerifyEmailNoticePage, VerifyEmailPage } from '@/pages/public/AuthPages';
 import { StudentCareerDetailsPage, StudentDashboardPage, StudentNotificationsPage, StudentProfilePage, StudentSettingsPage, StudentSubscriptionPage } from '@/pages/student/StudentPages';
-import { AdminSchoolPortalPage } from '@/pages/student/StudentFeaturePages';
+import { StudentAiTutorPage, AdminSchoolPortalPage } from '@/pages/student/StudentFeaturePages';
 import { StudentUniversityAdmissionRequirementsPage, StudentUniversityProgrammesPage } from '@/pages/student/StudentUniversityInfoPages';
 import { CompanyApplicantsPage, CompanyBursariesPage, CompanyCreateBursaryPage, CompanyDashboardPage, CompanyEditBursaryPage, CompanyNotificationsPage, CompanyPendingApprovalPage, CompanyProfilePage, CompanySettingsPage, CompanyShortlistedPage, CompanyTalentSearchPage, CompanyVerificationDocsPage } from '@/pages/company/CompanyPages';
 import { AdminAnalyticsPage, AdminAuditLogsPage, AdminBursaryModerationPage, AdminCompanyReviewPage, AdminDashboardPage, AdminDistrictManagementPage, AdminNotificationTemplatesPage, AdminNotificationsPage, AdminPaymentsPage, AdminPendingApprovalsPage, AdminRolesPage, AdminSettingsPage, AdminSubscriptionsPage, AdminUsersPage } from '@/pages/admin/AdminPages';
@@ -151,8 +151,8 @@ export const App = () => (
           <Route path="recommendations/bursaries" element={<StudentRedirect to="/student/funding?section=matches" />} />
           <Route path="psychometric" element={<StudentRedirect to="/student/career-match?step=assessment" />} />
           <Route path="cv-builder" element={<StudentRedirect to="/student/profile?section=cv" />} />
-          <Route path="ai-tutor" element={<StudentRedirect to="/student/learning?section=tutor" />} />
-          <Route path="interview-prep" element={<StudentRedirect to="/student/learning?section=tutor" />} />
+          <Route path="ai-tutor" element={<StudentRedirect to="/student/tutor" />} />
+          <Route path="interview-prep" element={<StudentRedirect to="/student/tutor" />} />
           <Route path="learning-centre" element={<StudentRedirect to="/student/learning?section=centre" />} />
           <Route path="rewards" element={<StudentRedirect to="/student/dashboard?section=rewards" />} />
           <Route path="careers/:id" element={<StudentCareerDetailsPage />} />
@@ -176,6 +176,7 @@ export const App = () => (
           <Route path="study-options" element={<StudentStudyOptionsPage />} />
           <Route path="funding" element={<StudentFundingPage />} />
           <Route path="institutions" element={<StudentRedirect to="/student/study-options" />} />
+          <Route path="tutor" element={<StudentAiTutorPage />} />
           <Route path="learning" element={<StudentLearningResourcesPage />} />
           <Route path="progress" element={<StudentRedirect to="/student/dashboard" />} />
           <Route path="goals" element={<StudentRedirect to="/student/dashboard?section=goals" />} />
@@ -183,7 +184,7 @@ export const App = () => (
           <Route path="profile/cv" element={<StudentRedirect to="/student/profile?section=cv" />} />
           <Route path="funding/saved" element={<StudentRedirect to="/student/funding?section=saved" />} />
           <Route path="institutions/universities" element={<StudentRedirect to="/student/study-options?section=universities" />} />
-          <Route path="learning/tutor" element={<StudentRedirect to="/student/learning?section=tutor" />} />
+          <Route path="learning/tutor" element={<StudentRedirect to="/student/tutor" />} />
           <Route path="career-explorer/interests" element={<StudentRedirect to="/student/career-explorer?section=interests" />} />
           <Route path="career-explorer/match" element={<StudentRedirect to="/student/career-match" />} />
           <Route path="progress/rewards" element={<StudentRedirect to="/student/dashboard?section=rewards" />} />

@@ -139,9 +139,7 @@ public class GeminiService implements AiProviderService {
     }
 
     public CareerAdviceResponse getCareerAdvice(CareerAdviceRequest request) {
-        String modelText = aiProviderOrchestratorService != null
-                ? aiProviderOrchestratorService.generateContent(buildPrompt(request))
-                : generateContent(buildPrompt(request));
+        String modelText = generateContent(buildPrompt(request));
         return parseCareerAdvice(modelText);
     }
 
@@ -161,7 +159,9 @@ public class GeminiService implements AiProviderService {
             Keep interpretation concise. Do not restate tables or generate additional career records.
             EVIDENCE_JSON:
             """ + evidenceJson;
-        return aiProviderOrchestratorService != null ? aiProviderOrchestratorService.generateContent(prompt) : generateContent(prompt);
+        // This report is explicitly labelled Gemini AI in the student UI.
+        // Provider failure must remain a failure, not silently change its provenance.
+        return generateContent(prompt);
     }
 
     public UniversitySourcesAnalysisResponse getUniversitySourcesAdvice(
@@ -209,10 +209,14 @@ public class GeminiService implements AiProviderService {
             return withRuntimeWarnings(enrichWithWarnings(parsed, failedUrls), sourceLimitations);
         } catch (Exception ex) {
             log.warn("University guidance Gemini call failed: reason={}", ex.getMessage(), ex);
-            String primaryWarning = liveAttemptFailureWarning(ex);
-            return fallbackUniversityResponse(request, safeSourceUrls, successUrls, failedUrls,
-                    buildFallbackWarnings(sourceLimitations,
-                            primaryWarning));
+            if (ex instanceof AiServiceException aiServiceException) {
+                throw aiServiceException;
+            }
+            throw new AiServiceException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "AI_PROVIDER_UNAVAILABLE",
+                    "University guidance AI generation failed.",
+                    FRIENDLY_PROVIDER_UNAVAILABLE_MESSAGE,
+                    ex);
         }
     }
 
@@ -229,7 +233,54 @@ public class GeminiService implements AiProviderService {
     }
 
     private String invokeGemini(String prompt, GeminiRequestConfig config) {
-        String requestBody = serializeGenerateContentRequest(prompt);
+        return invokeGeminiBody(serializeGenerateContentRequest(prompt), config);
+    }
+
+    public String extractDocument(String prompt, byte[] bytes, String mimeType) {
+        if (!List.of("application/pdf", "image/jpeg", "image/png").contains(mimeType)) throw new IllegalArgumentException("Unsupported document type");
+        var payload = objectMapper.createObjectNode();
+        var parts = payload.putArray("contents").addObject().putArray("parts");
+        parts.addObject().put("text", prompt);
+        parts.addObject().putObject("inline_data").put("mime_type", mimeType).put("data", java.util.Base64.getEncoder().encodeToString(bytes));
+        payload.putObject("generationConfig").put("responseMimeType", "application/json").put("temperature", 0).put("maxOutputTokens", geminiProperties.getMaxOutputTokens());
+        return invokeGeminiBody(payload.toString(), resolveRequestConfig(true));
+    }
+
+    private String invokeGeminiBody(String requestBody, GeminiRequestConfig config) {
+        return invokeGeminiBody(requestBody, config, false);
+    }
+
+    public String generateResearchedTutorContent(String prompt) {
+        var payload = objectMapper.createObjectNode();
+        payload.putArray("contents").addObject().putArray("parts").addObject().put("text",
+            prompt + "\nSearch Google for evidence relevant to the latest question. Cite only retrieved evidence.");
+        payload.putArray("tools").addObject().putObject("google_search");
+        return invokeGeminiBody(payload.toString(), resolveRequestConfig(true), true);
+    }
+
+    String researchedTutorText(String body) {
+        String answer = extractModelText(body);
+        JsonObject root = JsonParser.parseString(body).getAsJsonObject();
+        JsonArray candidates = getJsonArray(root, "candidates");
+        JsonObject metadata = candidates == null || candidates.isEmpty() ? null
+            : getJsonObject(candidates.get(0).getAsJsonObject(), "groundingMetadata");
+        JsonArray chunks = getJsonArray(metadata, "groundingChunks");
+        List<String> citations = new ArrayList<>();
+        if (chunks != null) for (JsonElement chunk : chunks) {
+            JsonObject web = getJsonObject(chunk.getAsJsonObject(), "web");
+            String uri = getString(web, "uri");
+            if (uri.startsWith("https://") || uri.startsWith("http://")) {
+                String title = getString(web, "title").replaceAll("[\\[\\]\\r\\n]", " ");
+                citations.add("- [" + (title.isBlank() ? "Source" : title) + "](<" + uri.replace(">", "%3E") + ">)");
+            }
+        }
+        if (citations.isEmpty()) throw new AiServiceException(HttpStatus.BAD_GATEWAY,
+            "TUTOR_RESEARCH_UNAVAILABLE", "Search returned no grounding sources",
+            "Web research returned no verifiable sources. Please retry your question.");
+        return answer + "\n\n### Retrieved sources\n" + String.join("\n", citations);
+    }
+
+    private String invokeGeminiBody(String requestBody, GeminiRequestConfig config, boolean research) {
 
         Request httpRequest = new Request.Builder()
                 .url(config.generateEndpoint())
@@ -256,12 +307,12 @@ public class GeminiService implements AiProviderService {
                                 "Gemini returned an empty response body.",
                                 "AI provider returned an empty response. Please try again shortly.");
                     }
-                    return extractModelText(bodySnippet);
+                    return research ? researchedTutorText(bodySnippet) : extractModelText(bodySnippet);
                 }
 
                 boolean retriableStatus = statusCode == 408 || statusCode == 429 || statusCode >= 500;
-                log.warn("Gemini call failed: status={}, model={}, retried={}, snippet={}",
-                        statusCode, config.model(), attempt > 0, sanitizeProviderBody(bodySnippet));
+                log.warn("Gemini call failed: status={}, model={}, retried={}",
+                        statusCode, config.model(), attempt > 0);
 
                 if (retry && retriableStatus) {
                     sleepBeforeRetry(attempt);
@@ -277,10 +328,15 @@ public class GeminiService implements AiProviderService {
                     sleepBeforeRetry(attempt);
                     continue;
                 }
+                if (ex instanceof javax.net.ssl.SSLException) {
+                    throw new AiServiceException(HttpStatus.SERVICE_UNAVAILABLE,
+                            "AI_PROVIDER_TLS_FAILED", "Gemini HTTPS certificate validation failed.",
+                            FRIENDLY_PROVIDER_UNAVAILABLE_MESSAGE, ex);
+                }
                 throw new AiServiceException(HttpStatus.GATEWAY_TIMEOUT,
                         "AI_PROVIDER_TIMEOUT",
                         "Gemini request timed out or failed.",
-                        FRIENDLY_PROVIDER_UNAVAILABLE_MESSAGE);
+                        FRIENDLY_PROVIDER_UNAVAILABLE_MESSAGE, ex);
             }
         }
 
@@ -479,6 +535,7 @@ public class GeminiService implements AiProviderService {
     }
 
     private String extractModelText(String geminiBody) {
+        ProviderTokenUsage.capture("gemini", geminiBody);
         if (geminiBody == null || geminiBody.isBlank()) {
             throw new AiServiceException(HttpStatus.BAD_GATEWAY,
                     "AI_PROVIDER_RESPONSE_INVALID",
@@ -559,7 +616,7 @@ public class GeminiService implements AiProviderService {
             throw new AiServiceException(HttpStatus.BAD_GATEWAY,
                     "AI_PROVIDER_RESPONSE_INVALID",
                     "Gemini returned malformed JSON payload.",
-                    FRIENDLY_PROVIDER_UNAVAILABLE_MESSAGE);
+                    FRIENDLY_PROVIDER_UNAVAILABLE_MESSAGE, ex);
         }
     }
 
@@ -661,7 +718,7 @@ public class GeminiService implements AiProviderService {
     private CareerAdviceResponse parseCareerAdvice(String modelText) {
         try {
             CareerAdviceResponse response = objectMapper.readValue(extractLikelyJson(modelText), CareerAdviceResponse.class);
-            if (response.recommendedCareers() == null || response.recommendedCareers().isEmpty()) {
+            if (response.recommendedCareers() == null || response.recommendedCareers().isEmpty() || response.recommendedCareers().stream().anyMatch(c -> c == null || c.name() == null || c.name().isBlank() || c.reason() == null || c.reason().isBlank())) {
                 throw new AiServiceException(HttpStatus.BAD_GATEWAY,
                         "AI_PROVIDER_RESPONSE_INVALID",
                         "Gemini returned no career recommendations.",
@@ -679,9 +736,9 @@ public class GeminiService implements AiProviderService {
             log.info("Gemini JSON parsed successfully: recommendations={}", sanitized.size());
             return new CareerAdviceResponse(sanitized);
         } catch (JsonProcessingException ex) {
-            log.warn("Gemini JSON parse failure: contentSnippet={}", trim(modelText));
+            log.warn("Gemini career JSON validation failed");
             throw new AiServiceException(HttpStatus.BAD_GATEWAY, "AI_PROVIDER_RESPONSE_INVALID",
-                    "Career guidance was not valid JSON.", "AI guidance could not be read. Please retry; catalogue recommendations remain available.");
+                    "Career guidance was not valid JSON.", "AI guidance could not be read. Please retry.");
         }
     }
 
@@ -695,18 +752,7 @@ public class GeminiService implements AiProviderService {
         } catch (JsonProcessingException ex) {
             log.warn("University guidance JSON parse failed: reason={}, contentSnippet={}",
                     ex.getOriginalMessage(), trim(modelText));
-            UniversityModelResponse sectioned = parseSectionedUniversityAdvice(modelText);
-            if (sectioned != null) {
-                sectioned.warnings = appendWarning(sectioned.warnings, NORMALIZED_UNIVERSITY_RESPONSE_WARNING);
-                return buildUniversityResponse(sectioned, sourceUrls, successUrls, failedUrls);
-            }
-
-            UniversityModelResponse loose = parseLooseUniversityAdvice(modelText, sourceUrls);
-            if (loose != null) {
-                return buildUniversityResponse(loose, sourceUrls, successUrls, failedUrls);
-            }
-
-            throw new AiServiceException(HttpStatus.SERVICE_UNAVAILABLE,
+            throw new AiServiceException(HttpStatus.BAD_GATEWAY,
                     "AI_PROVIDER_RESPONSE_INVALID",
                     "Gemini returned an invalid response payload for university guidance.",
                     FRIENDLY_PROVIDER_UNAVAILABLE_MESSAGE);
@@ -998,7 +1044,7 @@ public class GeminiService implements AiProviderService {
     private List<String> enforceMinimumRequirements(List<String> provided,
                                                     UniversityModelResponse parsed) {
         Set<String> merged = new LinkedHashSet<>();
-        merged.addAll(defaultMinimumRequirements());
+
         merged.addAll(provided);
         merged.addAll(defaultList(parsed.keyRequirements).stream()
                 .filter(item -> item.toLowerCase().contains("grade 12")

@@ -20,9 +20,10 @@ const navigation = [
   { label: 'Career Guidance', to: '/student/career-guidance', icon: Target },
   { label: 'Career Explorer', to: '/student/career-explorer', icon: Compass },
   { label: 'Study Options', to: '/student/study-options', icon: GraduationCap },
+  { label: 'EduRite Tutor', to: '/student/tutor', icon: Bot },
   { label: 'Bursaries & Funding', to: '/student/funding', icon: Wallet },
   { label: 'Learning Resources', to: '/student/learning', icon: BookOpen },
-  { label: 'Career Match', to: '/student/career-match', icon: Bot },
+  { label: 'Career Match', to: '/student/career-match', icon: Target },
   { label: 'Account Settings', to: '/student/settings', icon: Settings },
   { label: 'Messages', to: '/student/messages', icon: Mail },
 ];
@@ -89,7 +90,7 @@ export function StudentAppShell() {
         ? <a key={to} href={to} onClick={() => setOpen(false)}><Icon size={19} /><span>{label}</span></a>
         : <Link key={to} to={to} className={isCurrent(to) ? 'is-active' : ''} aria-current={isCurrent(to) ? 'page' : undefined} onClick={() => setOpen(false)}><Icon size={19} /><span>{label}</span></Link>)}
       </nav>
-      <Link to="/student/learning/tutor" className="ed-tutor"><span className="ed-tutor-icon"><Bot size={23} /></span><span><strong>Ask EduRite AI</strong><small>Get personalised guidance anytime.</small></span><ChevronRight size={16} /></Link>
+      <Link to="/student/tutor" className="ed-tutor"><span className="ed-tutor-icon"><Bot size={23} /></span><span><strong>Ask EduRite AI</strong><small>Get personalised guidance anytime.</small></span><ChevronRight size={16} /></Link>
     </aside>
     <div ref={workspace} className="ed-workspace">
       <header className="ed-header">

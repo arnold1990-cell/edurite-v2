@@ -33,6 +33,11 @@ const resolveApiErrorMessage = (
   responseBody: unknown,
   fallbackErrorCode?: string,
 ): string => {
+  if ((responseStatus ?? 0) >= 500 && (
+    responseBody === 'Internal Server Error' ||
+    (responseBody && typeof responseBody === 'object' &&
+      ['Internal Server Error', 'Unexpected server error. Please try again.'].includes(String((responseBody as { message?: unknown }).message)))
+  )) return 'The server could not complete this request. Please retry shortly. If this continues, contact support.';
   if (responseBody && typeof responseBody === 'object') {
     const body = responseBody as { message?: unknown; error?: unknown; errors?: unknown };
     if (typeof body.message === 'string' && body.message.trim()) {

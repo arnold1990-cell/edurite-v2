@@ -61,6 +61,18 @@ class CareerResearchJobServiceTest {
         service.close();
     }
 
+    @Test void otherCareerPageOutputsDoNotInvalidateResearchInputs() throws Exception {
+        when(builder.build(any(),any())).thenReturn(report());
+        service.start(principal); await("SUCCEEDED");
+        var root=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.readTree(profile.getPreferencesJson());
+        root.withObject("careerIntelligence").put("generated","roadmap");
+        root.withArray("careerIntelligenceHistory").add("previous generation");
+        root.withObject("careerFavourites").put("career",true);
+        profile.setPreferencesJson(root.toString());
+        assertEquals("SUCCEEDED",service.status(principal).status());
+        verify(usage).reserve(owner);
+    }
+
     @Test
     void initialGetDoesNotReserveCreditsOrWritePreferences() {
         assertEquals("IDLE", service.status(principal).status());
@@ -123,7 +135,8 @@ class CareerResearchJobServiceTest {
         assertNotNull(await("SUCCEEDED").report());
         profile.setInterests("Engineering");
         assertEquals("STALE", service.status(principal).status());
-        assertNull(service.status(principal).report());
+        assertNotNull(service.status(principal).report());
+        assertTrue(service.status(principal).historicalReport());
         verify(builder).build(any(), any());
     }
 

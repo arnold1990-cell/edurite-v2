@@ -21,7 +21,7 @@ class CareerResearchControllerTest {
         Principal principal = () -> "student@example.test";
         String key = UUID.randomUUID().toString();
         when(jobs.start(principal, key))
-                .thenReturn(new JobStatus("job", "QUEUED", "Queued", null, null, null));
+                .thenReturn(new JobStatus("job", "QUEUED", "Queued", null, null, null, false, null));
         mvc.perform(
                         post("/api/ai/career-research")
                                 .principal(principal)
@@ -39,7 +39,7 @@ class CareerResearchControllerTest {
         var mvc = MockMvcBuilders.standaloneSetup(new CareerResearchController(jobs)).build();
         Principal principal = () -> "student@example.test";
         when(jobs.status(principal))
-                .thenReturn(new JobStatus(null, "IDLE", null, null, null, null));
+                .thenReturn(new JobStatus(null, "IDLE", null, null, null, null, false, null));
         mvc.perform(get("/api/v1/ai/career-research").principal(principal))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("IDLE"));

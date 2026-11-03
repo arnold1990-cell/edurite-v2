@@ -96,6 +96,11 @@ public class StudentController {
         return studentService.uploadDocument(principal, file, "transcript");
     }
 
+    @PostMapping("/profile/transcript/retry")
+    public StudentProfileDto retryTranscriptExtraction(Principal principal, @RequestParam("documentId") String documentId) throws IOException {
+        return studentService.retryTranscriptExtraction(principal, documentId);
+    }
+
     @GetMapping("/dashboard")
     public Map<String, Object> dashboard(Principal principal) {
         return studentService.dashboard(principal);

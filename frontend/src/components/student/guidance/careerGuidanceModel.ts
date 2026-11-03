@@ -109,6 +109,7 @@ export function subjectResult(subject?: StudentSubjectAchievement) {
     subject.markPercentage <= 100
   )
     return `${subject.markPercentage}%`;
+  if (subject?.letterGrade) return `Grade ${subject.letterGrade}`;
   if (subject?.achievementLevel != null)
     return `Level ${subject.achievementLevel}`;
   return "Not recorded";

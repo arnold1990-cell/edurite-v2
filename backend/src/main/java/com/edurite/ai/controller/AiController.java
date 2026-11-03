@@ -43,15 +43,10 @@ public class AiController {
     private final StudentAiGuidanceService studentAiGuidanceService;
 
     @PostMapping("/career-advice")
-    public ResponseEntity<?> careerAdvice(@Valid @RequestBody CareerAdviceRequest request, HttpServletRequest httpRequest) {
-        log.info("AI guidance endpoint hit: path={}, qualificationLevel={}, location={}, interestsLength={}, skillsLength={}",
-                httpRequest.getRequestURI(),
-                safeValue(request.qualificationLevel()),
-                safeValue(request.location()),
-                safeLength(request.interests()),
-                safeLength(request.skills()));
+    public ResponseEntity<?> careerAdvice(@Valid @RequestBody CareerAdviceRequest request, Principal principal, HttpServletRequest httpRequest) {
+        log.info("AI guidance endpoint hit: path={}", httpRequest.getRequestURI());
         try {
-            CareerAdviceResponse response = geminiService.getCareerAdvice(request);
+            CareerAdviceResponse response = studentAiGuidanceService.careerAdviceForStudent(principal);
             log.info("AI guidance request completed successfully: recommendations={}",
                     response.recommendedCareers() == null ? 0 : response.recommendedCareers().size());
             return ResponseEntity.ok(response);

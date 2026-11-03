@@ -13,7 +13,11 @@ public class AiServiceException extends RuntimeException {
     }
 
     public AiServiceException(HttpStatus status, String errorCode, String message, String userMessage) {
-        super(message);
+        this(status, errorCode, message, userMessage, null);
+    }
+
+    public AiServiceException(HttpStatus status, String errorCode, String message, String userMessage, Throwable cause) {
+        super(message, cause);
         this.status = status;
         this.errorCode = errorCode;
         this.userMessage = userMessage;

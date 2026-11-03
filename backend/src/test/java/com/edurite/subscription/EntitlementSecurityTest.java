@@ -45,7 +45,7 @@ class EntitlementSecurityTest {
             .addInterceptors(new SubscriptionAccessInterceptor(current,entitlements,usage)).build();
     }
     @RestController static class Endpoints {
-        @RequestMapping({"/api/student/career-roadmaps/generate","/api/v1/student/career-roadmaps/generate","/api/student/cv","/api/ai/analyse-university-sources","/api/student/psychometric/latest","/api/student/tutor/ask","/api/student/aps/calculate","/api/careers","/api/ai/career-research","/api/v1/ai/career-research"})
+        @RequestMapping({"/api/student/career-roadmaps/generate","/api/v1/student/career-roadmaps/generate","/api/student/cv","/api/ai/analyse-university-sources","/api/student/psychometric/latest","/api/student/tutor/ask","/api/ai/gemini-health","/api/student/aps/calculate","/api/careers","/api/ai/career-research","/api/v1/ai/career-research"})
         Map<String,String> response() { return Map.of("result","allowed"); }
     }
     @ParameterizedTest @EnumSource(PlanType.class)
@@ -85,8 +85,9 @@ class EntitlementSecurityTest {
         verify(users, never()).delete(any());
     }
     @Test void basicApsAndCareerRemainAvailable() throws Exception {mvc.perform(post("/api/student/aps/calculate")).andExpect(status().isOk());mvc.perform(get("/api/careers")).andExpect(status().isOk());}
-    @Test void successfulAiRequestIsReservedAndCounted() throws Exception {UUID reservation=UUID.randomUUID();when(usage.reserve(user.getId())).thenReturn(reservation);mvc.perform(post("/api/student/tutor/ask")).andExpect(status().isOk());verify(usage).finish(reservation,true);}
-    @Test void quotaDenialDoesNotExecuteAi() throws Exception {when(usage.reserve(user.getId())).thenThrow(new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,"Quota exceeded"));mvc.perform(post("/api/student/tutor/ask")).andExpect(status().isTooManyRequests());verify(usage,never()).finish(any(),anyBoolean());}
+    @Test void tutorServiceOwnsReservationAfterDeduplication() throws Exception { mvc.perform(post("/api/student/tutor/ask")).andExpect(status().isOk()); verifyNoInteractions(usage); }
+    @Test void successfulAiRequestIsReservedAndCounted() throws Exception {UUID reservation=UUID.randomUUID();when(usage.reserve(user.getId())).thenReturn(reservation);mvc.perform(get("/api/ai/gemini-health")).andExpect(status().isOk());verify(usage).finish(reservation,true);}
+    @Test void quotaDenialDoesNotExecuteAi() throws Exception {when(usage.reserve(user.getId())).thenThrow(new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,"Quota exceeded"));mvc.perform(get("/api/ai/gemini-health")).andExpect(status().isTooManyRequests());verify(usage,never()).finish(any(),anyBoolean());}
     @ParameterizedTest @ValueSource(strings={"ADMIN","SCHOOL_ADMIN","TEACHER","DISTRICT_ADMIN","CIRCUIT_MANAGER","SUBJECT_ADVISOR"})
     void nonStudentRolesAreNotCharged(String name) throws Exception {Role role=new Role();role.setName(name);user.setRoles(Set.of(role));mvc.perform(post("/api/student/tutor/ask")).andExpect(status().isOk());verifyNoInteractions(usage);}
     @Test void utcMonthlyPeriodRollsOverWithoutScheduledJob() {assertThat(AiUsageService.period(Instant.parse("2026-01-31T23:59:59Z"))).isEqualTo(LocalDate.of(2026,1,1));assertThat(AiUsageService.period(Instant.parse("2026-02-01T00:00:00Z"))).isEqualTo(LocalDate.of(2026,2,1));}

@@ -54,7 +54,7 @@ describe('student route architecture', () => {
     ['/student/explore', '?category=Bursaries', '/student/funding'],
     ['/student/universities/uct/programmes', '', '/student/study-options'],
     ['/student/psychometric/', '', '/student/career-match'],
-    ['/student/ai-tutor', '', '/student/learning'],
+    ['/student/ai-tutor', '', '/student/tutor'],
     ['/student/rewards', '', '/student/dashboard'],
   ])('selects the correct section for %s%s', (path, search, expected) => {
     expect(studentSection(path, search)).toBe(expected);

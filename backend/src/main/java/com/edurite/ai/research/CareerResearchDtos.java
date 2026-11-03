@@ -148,5 +148,7 @@ public final class CareerResearchDtos {
             String stage,
             String updatedAt,
             String error,
+            String errorCategory,
+            boolean historicalReport,
             Report report) {}
 }

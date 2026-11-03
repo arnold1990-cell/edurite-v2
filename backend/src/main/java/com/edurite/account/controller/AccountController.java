@@ -4,10 +4,8 @@ package com.edurite.account.controller;
 import com.edurite.account.dto.ChangePasswordWithOtpRequest;
 import com.edurite.account.dto.DeleteAccountRequest;
 import com.edurite.account.dto.ForcePasswordChangeRequest;
+import com.edurite.account.dto.PasswordChangeOtpDispatchResponse;
 import com.edurite.auth.dto.AuthResponse;
-
-// Response returned to frontend
-import com.edurite.auth.dto.VerificationStatusResponse;
 import com.edurite.auth.service.AuthService;
 
 // Service layer (business logic)
@@ -72,7 +70,7 @@ public class AccountController {
      * Step 1: Request OTP for password change
      */
     @PostMapping("/password/change/request-otp")
-    public VerificationStatusResponse requestPasswordChangeOtp(
+    public PasswordChangeOtpDispatchResponse requestPasswordChangeOtp(
             Principal principal
     ) {
         return accountService.requestPasswordChangeOtp(principal);

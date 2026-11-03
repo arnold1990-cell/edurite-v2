@@ -22,5 +22,14 @@ public class TutorMessage extends BaseEntity {
 
     @Column(nullable = false, columnDefinition = "TEXT")
     private String message;
+
+    @Column(name = "generation_status", nullable = false)
+    private String generationStatus = "COMPLETED";
+
+    @Column(name = "error_code")
+    private String errorCode;
+
+    @Column(name = "client_message_id", length = 128)
+    private String clientMessageId;
 }
 

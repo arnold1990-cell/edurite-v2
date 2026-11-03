@@ -35,6 +35,10 @@ export const AccountChangePasswordPage = () => {
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [codeSent, setCodeSent] = useState(false);
+  const [maskedDestination, setMaskedDestination] = useState('');
+  const [expiresInSeconds, setExpiresInSeconds] = useState(0);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const backLabel = useMemo(() => {
     if (usesDistrictPortal) {
       return 'Back to District Portal';
@@ -51,11 +55,31 @@ export const AccountChangePasswordPage = () => {
     return () => window.clearTimeout(timeout);
   }, [toastMessage]);
 
+  useEffect(() => {
+    if (resendCooldown <= 0) {
+      return undefined;
+    }
+    const timeout = window.setTimeout(() => setResendCooldown((current) => Math.max(0, current - 1)), 1000);
+    return () => window.clearTimeout(timeout);
+  }, [resendCooldown]);
+
+  useEffect(() => {
+    if (expiresInSeconds <= 0) {
+      return undefined;
+    }
+    const timeout = window.setTimeout(() => setExpiresInSeconds((current) => Math.max(0, current - 1)), 1000);
+    return () => window.clearTimeout(timeout);
+  }, [expiresInSeconds]);
+
   const requestOtp = useMutation({
     mutationFn: accountService.requestPasswordChangeOtp,
     onSuccess: (response) => {
       setErrorMessage('');
       setMessage(response.message || 'Password change OTP sent.');
+      setCodeSent(true);
+      setMaskedDestination(response.maskedDestination || '');
+      setResendCooldown(response.cooldownSeconds ?? 60);
+      setExpiresInSeconds(response.expiresInSeconds ?? 600);
     },
     onError: (error) => {
       setMessage('');
@@ -188,7 +212,7 @@ export const AccountChangePasswordPage = () => {
           ) : (
             <>
               <p>Step 1: Request OTP.</p>
-              <p>Step 2: Enter current password, OTP, and new password.</p>
+              <p>Step 2: Enter current password, email code, and new password.</p>
             </>
           )}
         </div>
@@ -197,15 +221,24 @@ export const AccountChangePasswordPage = () => {
             <Button
               type="button"
               onClick={() => requestOtp.mutate()}
-              disabled={requestOtp.isPending || isSubmitting}
+              disabled={requestOtp.isPending || isSubmitting || resendCooldown > 0}
             >
-              {requestOtp.isPending ? 'Sending OTP...' : 'Send OTP'}
+              {requestOtp.isPending ? 'Sending email code...' : codeSent ? 'Resend code' : 'Send email code'}
             </Button>
           ) : null}
           <Link to={backPath} className="inline-flex items-center rounded-md border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50">
             {backLabel}
           </Link>
         </div>
+        {!forcePasswordChange && codeSent ? (
+          <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+            <p>{maskedDestination ? `Code sent to ${maskedDestination}.` : 'Code sent.'}</p>
+            <p>
+              {resendCooldown > 0 ? `You can resend in ${resendCooldown}s.` : 'You can request a new code now.'}
+              {expiresInSeconds > 0 ? ` Current code expires in ${Math.ceil(expiresInSeconds / 60)} min.` : ''}
+            </p>
+          </div>
+        ) : null}
         <form className="grid gap-4 md:grid-cols-2" onSubmit={handleSubmit}>
           <label className="text-sm font-medium text-slate-700 md:col-span-2">
             Current password

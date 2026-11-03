@@ -41,12 +41,15 @@ public class StudentAiGuidanceService {
     public CareerAdviceResponse careerAdviceForStudent(Principal principal) {
         ensureAiGuidanceEnabled();
         StudentProfile profile = studentService.getProfileEntity(principal);
+        if (studentService.getProfile(principal).subjectAchievements().isEmpty())
+            throw new ResourceConflictException("Add and confirm academic subjects and results before generating personalised guidance.");
         StudentPlanAccessService.StudentPlanAccess planAccess = studentPlanAccessService.resolveByUserId(profile.getUserId());
+        String evidence = guidanceContext == null ? academicContext(profile) : guidanceContext.describe(profile);
         CareerAdviceResponse baseResponse = geminiService.getCareerAdvice(new CareerAdviceRequest(
-                safe(profile.getQualificationLevel()) + "; Grade: " + safe(profile.getSelectedGrade()) + "; Subjects/results: " + (guidanceContext == null ? academicContext(profile) : guidanceContext.describe(profile)),
+                safe(profile.getQualificationLevel()) + "; Grade: " + safe(profile.getSelectedGrade()) + "; Subjects/results: " + evidence,
                 safe(profile.getInterests()),
                 safe(profile.getSkills()),
-                safe(profile.getLocation())
+                "not required"
         ));
         List<CareerAdviceResponse.RecommendedCareer> careers = baseResponse.recommendedCareers() == null
                 ? List.of()
@@ -62,7 +65,8 @@ public class StudentAiGuidanceService {
                 planAccess.premium(),
                 limit,
                 limited,
-                planAccess.upgradeMessage()
+                planAccess.upgradeMessage(),
+                java.util.UUID.nameUUIDFromBytes(evidence.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString()
         );
     }
 

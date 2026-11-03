@@ -4,6 +4,7 @@ package com.edurite.account.service;
 import com.edurite.account.dto.ChangePasswordWithOtpRequest;
 import com.edurite.account.dto.DeleteAccountRequest;
 import com.edurite.account.dto.ForcePasswordChangeRequest;
+import com.edurite.account.dto.PasswordChangeOtpDispatchResponse;
 
 // Entity for audit logging
 import com.edurite.account.entity.AccountDeletionAudit;
@@ -15,15 +16,10 @@ import com.edurite.account.repository.AccountDeletionAuditRepository;
 import com.edurite.auth.config.AuthOtpProperties;
 import com.edurite.auth.dto.AuthResponse;
 
-// Response returned after OTP actions
-import com.edurite.auth.dto.VerificationStatusResponse;
-
 // Custom exceptions
 import com.edurite.auth.exception.InvalidOtpException;
 import com.edurite.common.exception.ResourceConflictException;
 
-// OTP service to send/verify codes
-import com.edurite.auth.service.OtpService;
 import com.edurite.auth.service.AuthService;
 
 // Service to get currently logged-in user
@@ -69,7 +65,7 @@ public class AccountService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final AccountDeletionAuditRepository deletionAuditRepository;
-    private final OtpService otpService;
+    private final PasswordChangeEmailOtpService passwordChangeEmailOtpService;
     private final AuthOtpProperties authOtpProperties;
     private final AuthService authService;
 
@@ -81,7 +77,7 @@ public class AccountService {
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             AccountDeletionAuditRepository deletionAuditRepository,
-            OtpService otpService,
+            PasswordChangeEmailOtpService passwordChangeEmailOtpService,
             AuthOtpProperties authOtpProperties,
             AuthService authService
     ) {
@@ -89,7 +85,7 @@ public class AccountService {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.deletionAuditRepository = deletionAuditRepository;
-        this.otpService = otpService;
+        this.passwordChangeEmailOtpService = passwordChangeEmailOtpService;
         this.authOtpProperties = authOtpProperties;
         this.authService = authService;
     }
@@ -142,30 +138,23 @@ public class AccountService {
      * Step 1: Request OTP for password change
      */
     @Transactional
-    public VerificationStatusResponse requestPasswordChangeOtp(Principal principal) {
+    public PasswordChangeOtpDispatchResponse requestPasswordChangeOtp(Principal principal) {
 
         User user = currentUserService.requireUser(principal);
 
         // Ensure OTP feature is enabled
         requireOtpEnabled();
 
-        // Get phone number
-        String phoneNumber = normalizeStoredPhone(user.getPhoneNumber());
-
-        if (phoneNumber == null) {
-            throw new InvalidOtpException("No phone number is registered for this account.");
+        if (!user.isEmailVerified()) {
+            throw new InvalidOtpException("Your account email must be verified before requesting a password change code.");
         }
-
-        // Send OTP
-        otpService.sendPasswordResetOtp(phoneNumber);
-
-        return new VerificationStatusResponse("Password change OTP sent.");
+        return passwordChangeEmailOtpService.issueForUser(user);
     }
 
     /**
      * Step 2: Change password using OTP
      */
-    @Transactional
+    @Transactional(noRollbackFor = InvalidOtpException.class)
     public AuthResponse changePasswordWithOtp(
             Principal principal,
             ChangePasswordWithOtpRequest request
@@ -185,27 +174,14 @@ public class AccountService {
             throw new InvalidOtpException("New password must be different from the current password.");
         }
 
-        String phoneNumber = normalizeStoredPhone(user.getPhoneNumber());
-
-        if (phoneNumber == null) {
-            throw new InvalidOtpException("No phone number is registered for this account.");
-        }
-
-        // Verify OTP
-        boolean approved = otpService.verifyPasswordResetOtp(
-                phoneNumber,
-                request.code().trim()
-        );
-
-        if (!approved) {
-            throw new InvalidOtpException("Invalid or expired OTP code");
-        }
+        passwordChangeEmailOtpService.consumeForPasswordChange(user, request.code().trim());
 
         // Update password (IMPORTANT: hashed)
         user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
         user.setMustChangePassword(false);
 
         userRepository.save(user);
+        passwordChangeEmailOtpService.sendPasswordChangedNotification(user);
 
         return authService.issueAuthResponse(user, "Password changed successfully.");
     }
@@ -302,17 +278,6 @@ public class AccountService {
         if (!authOtpProperties.enabled()) {
             throw new ResourceConflictException("Password change OTP is currently unavailable.");
         }
-    }
-
-    /**
-     * Cleans phone number
-     */
-    private String normalizeStoredPhone(String phoneNumber) {
-        if (phoneNumber == null) {
-            return null;
-        }
-        String compact = phoneNumber.trim();
-        return compact.isEmpty() ? null : compact;
     }
 
     private void validatePasswordStrength(String password) {
