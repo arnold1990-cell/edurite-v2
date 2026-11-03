@@ -20,3 +20,6 @@ deployment-backups/
 # Persistent local document storage is deployment data, never source.
 backend/data/uploads/
 data/uploads/
+
+# Accidental Windows system cache
+/%SystemDrive%/

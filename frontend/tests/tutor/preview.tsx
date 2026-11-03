@@ -1,0 +1,10 @@
+import React from 'react';
+import '../../src/styles/index.css';
+import {createRoot} from 'react-dom/client';
+import {BrowserRouter,Routes,Route} from 'react-router-dom';
+import {StudentAppShell} from '../../src/components/student/StudentAppShell';
+import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
+import {AuthContext} from '../../src/features/auth/AuthContext';
+import {StudentAiTutorPage} from '../../src/pages/student/StudentTutorPage';
+const auth:any={user:{id:'preview-learner'},isAuthenticated:true,isHydrated:true};
+createRoot(document.getElementById('root')!).render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><AuthContext.Provider value={auth}><BrowserRouter><Routes><Route element={<StudentAppShell/>}><Route path="*" element={<StudentAiTutorPage/>}/></Route></Routes></BrowserRouter></AuthContext.Provider></QueryClientProvider>);

@@ -1,0 +1,22 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { StudyPlans } from './StudyPlans';
+const state=vi.hoisted(()=>({progress:vi.fn(),generate:vi.fn(),stale:false,completed:[] as number[]}));
+vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({user:{id:'learner'}})}));
+vi.mock('@/features/subscriptions/access',()=>({useSubscriptionAccess:()=>({data:{accessAllowed:true,entitlements:['CAREER_ROADMAP_ADVANCED'],aiUsage:{remaining:5}}})}));
+vi.mock('@/services/studentService',()=>({studentService:{getMe:async()=>({selectedGrade:'Grade 11',subjectAchievements:[{subjectName:'Mathematics',markPercentage:65}]})}}));
+vi.mock('@/services/studyPlanService',()=>({studyPlanService:{history:async()=>[{id:'p',careerName:'Engineer',createdAt:'2026-10-01T00:00:00Z',steps:[{title:'Functions',focus:'Understand graphs',actions:['Read notes','Practice exercises','Review errors']}],completedSteps:state.completed,stale:state.stale}],generate:state.generate,progress:async(id:string,completed:number[])=>{state.progress(id,completed);state.completed=completed;}}}));
+let renderer:ReactTestRenderer;let client:QueryClient;
+const flush=async()=>act(async()=>{await new Promise(r=>setTimeout(r,20));});
+const text=()=>JSON.stringify(renderer.toJSON());
+const button=(label:string)=>renderer.root.findAllByType('button').find(b=>b.children.includes(label))!;
+async function mount(career='Engineer') {client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});await act(async()=>{renderer=create(<QueryClientProvider client={client}><MemoryRouter><StudyPlans careerName={career}/></MemoryRouter></QueryClientProvider>);});await flush();}
+beforeEach(()=>{state.stale=false;state.completed=[];vi.clearAllMocks();});
+afterEach(()=>{act(()=>renderer.unmount());client.clear();});
+it('loads saved modules without another AI generation',async()=>{await mount();expect(text()).toContain('Functions');expect(text()).toContain('0%');expect(state.generate).not.toHaveBeenCalled();});
+it('passes the module objective and recorded grade to the existing tutor',async()=>{await mount();await act(async()=>button('Start').props.onClick());const tutor=renderer.root.findAllByType('a').find(a=>a.children.includes('Learn With AI Tutor'))!;expect(tutor.props.href).toContain('section=tutor');expect(tutor.props.href).toContain('topic=Functions');expect(tutor.props.href).toContain('objective=Understand%20graphs');expect(tutor.props.href).toContain('grade=Grade%2011');});
+it('persists completion and displays only actual progress',async()=>{await mount();await act(async()=>button('Start').props.onClick());const checkbox=renderer.root.findByType('input');await act(async()=>checkbox.props.onChange({target:{checked:true}}));await flush();expect(state.progress).toHaveBeenCalledWith('p',[0]);expect(text()).toContain('100%');});
+it('does not show a different career plan as the current goal',async()=>{await mount('Doctor');expect(text()).not.toContain('Functions');expect(text()).toContain('Create your first learning plan');});
+it('marks changed profile snapshots as outdated without discarding completions',async()=>{state.stale=true;state.completed=[0];await mount();expect(text()).toContain('Your saved profile changed');expect(text()).toContain('100%');expect(state.generate).not.toHaveBeenCalled();});
