@@ -107,5 +107,46 @@ class StudentAiGuidanceServiceTest {
         assertThat(response.careerSuggestionsLimited()).isTrue();
         assertThat(response.upgradeMessage()).isEqualTo("Upgrade to Premium");
     }
-}
 
+    @Test
+    void careerAdviceAllowsStudentWithoutAcademicResults() {
+        StudentService studentService = mock(StudentService.class);
+        GeminiService geminiService = mock(GeminiService.class);
+        BursaryRecommendationService bursaryService = mock(BursaryRecommendationService.class);
+        PlatformSettingsService settingsService = mock(PlatformSettingsService.class);
+        StudentPlanAccessService planAccessService = mock(StudentPlanAccessService.class);
+
+        PlatformSetting settings = new PlatformSetting();
+        settings.setAiGuidanceEnabled(true);
+        when(settingsService.getCurrentSettingsEntity()).thenReturn(settings);
+
+        StudentAiGuidanceService service = new StudentAiGuidanceService(
+                studentService, geminiService, bursaryService,
+                settingsService, planAccessService);
+
+        StudentProfile profile = new StudentProfile();
+        profile.setUserId(UUID.randomUUID());
+        profile.setQualificationLevel("High School");
+        profile.setInterests("technology");
+        profile.setSkills("problem solving");
+
+        when(studentService.getProfileEntity(any())).thenReturn(profile);
+        when(planAccessService.resolveByUserId(profile.getUserId())).thenReturn(
+                new StudentPlanAccessService.StudentPlanAccess(
+                        "PLAN_BASIC", "ACTIVE", false, 3, null));
+
+        when(geminiService.getCareerAdvice(any())).thenReturn(
+                new CareerAdviceResponse(List.of(
+                        new CareerAdviceResponse.RecommendedCareer(
+                                "Software Developer", 85,
+                                "Matches recorded interests and skills",
+                                List.of("Build programming projects")))));
+
+        CareerAdviceResponse response =
+                service.careerAdviceForStudent((Principal) () -> "student@test");
+
+        assertThat(response.recommendedCareers()).hasSize(1);
+        assertThat(response.recommendedCareers().getFirst().name())
+                .isEqualTo("Software Developer");
+    }
+}

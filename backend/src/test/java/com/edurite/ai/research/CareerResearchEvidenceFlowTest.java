@@ -20,6 +20,8 @@ import com.edurite.student.dto.*;
 import com.edurite.student.entity.StudentProfile;
 import com.edurite.student.repository.StudentPreferenceRepository;
 import com.edurite.student.service.StudentService;
+import com.edurite.student.service.ProfileGuidanceContext;
+import com.edurite.ai.dto.CareerAdviceResponse;
 import com.edurite.subscription.service.StudentPlanAccessService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -51,6 +53,7 @@ class CareerResearchEvidenceFlowTest {
             mock(CrawledUniversityPageRepository.class);
     private final ProviderBursarySource funding = mock(ProviderBursarySource.class);
     private final GeminiService gemini = mock(GeminiService.class);
+    private final ProfileGuidanceContext guidanceContext = mock(ProfileGuidanceContext.class);
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final Principal principal = () -> "private-student@example.test";
     private final UUID accountantId = UUID.randomUUID(), developerId = UUID.randomUUID();
@@ -64,6 +67,15 @@ class CareerResearchEvidenceFlowTest {
         entity.setId(UUID.randomUUID());
         entity.setUserId(UUID.randomUUID());
         when(students.getProfileEntity(principal)).thenReturn(entity);
+        entity.setPreferencesJson("{}");
+        when(guidanceContext.describe(entity)).thenReturn("Recorded learner profile evidence");
+        when(gemini.getCareerAdvice(any())).thenAnswer(invocation -> {
+            var request = invocation.getArgument(0, com.edurite.ai.dto.CareerAdviceRequest.class);
+            String title = request.interests().toLowerCase(Locale.ROOT).contains("technology")
+                    ? "Software Developer" : "Accountant";
+            return new CareerAdviceResponse(List.of(
+                    new CareerAdviceResponse.RecommendedCareer(title, null, "Supported by recorded learner evidence", List.of())));
+        });
         when(students.getProfile(principal))
                 .thenReturn(
                         profile(
@@ -135,7 +147,9 @@ class CareerResearchEvidenceFlowTest {
                         careers,
                         mock(CourseRepository.class),
                         mock(StudentPreferenceRepository.class),
-                        mapper);
+                        mapper,
+                        gemini,
+                        guidanceContext);
         builder =
                 new CareerResearchReportBuilder(
                         students,

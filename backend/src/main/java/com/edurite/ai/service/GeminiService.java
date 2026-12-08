@@ -139,7 +139,10 @@ public class GeminiService implements AiProviderService {
     }
 
     public CareerAdviceResponse getCareerAdvice(CareerAdviceRequest request) {
-        String modelText = generateContent(buildPrompt(request));
+        String prompt = buildPrompt(request);
+        String modelText = aiProviderOrchestratorService == null
+                ? generateContent(prompt)
+                : aiProviderOrchestratorService.generateContent(prompt);
         return parseCareerAdvice(modelText);
     }
 
@@ -209,14 +212,17 @@ public class GeminiService implements AiProviderService {
             return withRuntimeWarnings(enrichWithWarnings(parsed, failedUrls), sourceLimitations);
         } catch (Exception ex) {
             log.warn("University guidance Gemini call failed: reason={}", ex.getMessage(), ex);
-            if (ex instanceof AiServiceException aiServiceException) {
-                throw aiServiceException;
-            }
-            throw new AiServiceException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "AI_PROVIDER_UNAVAILABLE",
-                    "University guidance AI generation failed.",
-                    FRIENDLY_PROVIDER_UNAVAILABLE_MESSAGE,
-                    ex);
+            List<String> fallbackWarnings = buildFallbackWarnings(
+                    sourceLimitations,
+                    FRIENDLY_PROVIDER_UNAVAILABLE_MESSAGE
+            );
+            return fallbackUniversityResponse(
+                    request,
+                    safeSourceUrls,
+                    successUrls,
+                    failedUrls,
+                    fallbackWarnings
+            );
         }
     }
 
@@ -752,10 +758,16 @@ public class GeminiService implements AiProviderService {
         } catch (JsonProcessingException ex) {
             log.warn("University guidance JSON parse failed: reason={}, contentSnippet={}",
                     ex.getOriginalMessage(), trim(modelText));
-            throw new AiServiceException(HttpStatus.BAD_GATEWAY,
-                    "AI_PROVIDER_RESPONSE_INVALID",
-                    "Gemini returned an invalid response payload for university guidance.",
-                    FRIENDLY_PROVIDER_UNAVAILABLE_MESSAGE);
+
+            UniversityModelResponse normalized = parseSectionedUniversityAdvice(modelText);
+            if (normalized == null) {
+                normalized = parseLooseUniversityAdvice(modelText, sourceUrls);
+            }
+            normalized.warnings = appendWarning(
+                    normalized.warnings,
+                    NORMALIZED_UNIVERSITY_RESPONSE_WARNING
+            );
+            return buildUniversityResponse(normalized, sourceUrls, successUrls, failedUrls);
         }
     }
 
@@ -1051,6 +1063,9 @@ public class GeminiService implements AiProviderService {
                         || item.toLowerCase().contains("mathematics")
                         || item.toLowerCase().contains("english"))
                 .toList());
+        if (merged.isEmpty()) {
+            merged.addAll(defaultMinimumRequirements());
+        }
         return new ArrayList<>(merged);
     }
 

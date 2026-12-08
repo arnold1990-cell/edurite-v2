@@ -41,9 +41,7 @@ public class StudentAiGuidanceService {
     public CareerAdviceResponse careerAdviceForStudent(Principal principal) {
         ensureAiGuidanceEnabled();
         StudentProfile profile = studentService.getProfileEntity(principal);
-        if (studentService.getProfile(principal).subjectAchievements().isEmpty())
-            throw new ResourceConflictException("Add and confirm academic subjects and results before generating personalised guidance.");
-        StudentPlanAccessService.StudentPlanAccess planAccess = studentPlanAccessService.resolveByUserId(profile.getUserId());
+StudentPlanAccessService.StudentPlanAccess planAccess = studentPlanAccessService.resolveByUserId(profile.getUserId());
         String evidence = guidanceContext == null ? academicContext(profile) : guidanceContext.describe(profile);
         CareerAdviceResponse baseResponse = geminiService.getCareerAdvice(new CareerAdviceRequest(
                 safe(profile.getQualificationLevel()) + "; Grade: " + safe(profile.getSelectedGrade()) + "; Subjects/results: " + evidence,
@@ -110,4 +108,3 @@ public class StudentAiGuidanceService {
         }
     }
 }
-
