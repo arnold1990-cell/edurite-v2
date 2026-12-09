@@ -29,7 +29,7 @@ class UniversityIntelligenceMigrationTest {
                 try(var rs=statement.executeQuery("SELECT count(*) FROM "+table)) {rs.next();assertThat(rs.getLong(1)).isEqualTo(before);}
                 try(var rs=statement.executeQuery("SELECT md5(string_agg((to_jsonb(p)-'published_evidence_json')::text,'|' ORDER BY id)) FROM "+table+" p")) {rs.next();assertThat(rs.getString(1)).isEqualTo(beforeHash);}
                 try(var rs=statement.executeQuery("SELECT md5(string_agg(to_jsonb(i)::text,'|' ORDER BY id)) FROM "+schema+".institutions i")) {rs.next();assertThat(rs.getString(1)).isEqualTo(institutionHash);}
-                try(var rs=statement.executeQuery("SELECT count(*) FROM "+schema+".flyway_schema_history WHERE success")) {rs.next();assertThat(rs.getInt(1)).isEqualTo(83);}
+                try(var rs=statement.executeQuery("SELECT count(*) FROM "+schema+".flyway_schema_history WHERE success")) {rs.next();assertThat(rs.getInt(1)).isEqualTo(86);}
                 statement.executeQuery("SELECT published_evidence_json FROM "+table+" LIMIT 1").close();
                 statement.executeQuery("SELECT metadata_json FROM "+schema+".university_directory_records").close();
                 try(var rs=statement.executeQuery("SELECT indexdef FROM pg_indexes WHERE schemaname='"+schema+"' AND indexname='idx_university_crawl_attempts_history'")) {

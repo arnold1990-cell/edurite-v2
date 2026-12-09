@@ -95,10 +95,18 @@ class DevProfileDatasourceIntegrationTest {
 
         // Synthetic entitlement fixture only; no real invitation or purchased access is changed.
         jdbcTemplate.update("INSERT INTO subscriptions(user_id,plan_code,status,provider,start_date,end_date,trial_used) SELECT id,'PLAN_PRO','ACTIVE','integration-test',current_date,current_date+30,true FROM users WHERE email=?", email);
-        mockMvc.perform(get("/api/recommendations/me").header("Authorization", nextBearer)).andExpect(status().isOk());
         String catalogue = mockMvc.perform(get("/api/careers?size=1").header("Authorization", nextBearer))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String career = mapper.readTree(catalogue).path("content").get(0).path("title").asText();
+
+        org.mockito.Mockito.when(journeyGemini.getCareerAdvice(
+                org.mockito.ArgumentMatchers.any(com.edurite.ai.dto.CareerAdviceRequest.class)))
+                .thenReturn(new com.edurite.ai.dto.CareerAdviceResponse(List.of(
+                        new com.edurite.ai.dto.CareerAdviceResponse.RecommendedCareer(
+                                career, 90, "Supported by recorded learner evidence", List.of()))));
+
+        mockMvc.perform(get("/api/recommendations/me").header("Authorization", nextBearer))
+                .andExpect(status().isOk());
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/student/career-roadmaps/selection")
                 .header("Authorization", nextBearer).contentType("application/json")
                 .content(mapper.writeValueAsString(java.util.Map.of("careerName", career)))).andExpect(status().isOk());
