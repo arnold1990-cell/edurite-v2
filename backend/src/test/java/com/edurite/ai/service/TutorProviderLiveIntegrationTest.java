@@ -3,11 +3,11 @@ package com.edurite.ai.service;
 import com.edurite.ai.config.GeminiProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.Tag;
 import static org.assertj.core.api.Assertions.*;
 
 /** Explicit opt-in only: uses configured credentials, without learner data or persistence. */
-@EnabledIfEnvironmentVariable(named="EDURITE_LIVE_AI_TEST",matches="true")
+@Tag("live-gemini")
 class TutorProviderLiveIntegrationTest {
     private GeminiService provider() {
         var properties=new GeminiProperties();

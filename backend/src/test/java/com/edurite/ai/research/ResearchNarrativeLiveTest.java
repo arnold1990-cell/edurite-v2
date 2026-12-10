@@ -6,10 +6,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.Tag;
 class ResearchNarrativeLiveTest {
     @Test
-    @EnabledIfEnvironmentVariable(named="EDURITE_LIVE_GEMINI",matches="true")
+    @Tag("live-gemini")
     void realGeminiGuidancePassesTheResearchValidator() throws Exception {
         var settings=new Properties();
         for(var path:List.of(Path.of("../.env"),Path.of(".env"))) if(Files.exists(path)) try(var reader=Files.newBufferedReader(path)){settings.load(reader);}

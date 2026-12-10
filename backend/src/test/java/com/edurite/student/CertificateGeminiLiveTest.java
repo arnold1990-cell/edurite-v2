@@ -4,13 +4,13 @@ import com.edurite.ai.service.GeminiService;
 import com.edurite.student.service.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.Tag;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import java.util.*;
 import java.nio.file.*;
 class CertificateGeminiLiveTest {
- @Test @EnabledIfEnvironmentVariable(named="EDURITE_LIVE_GEMINI",matches="true")
+ @Test @Tag("live-gemini")
  void syntheticScannedCertificateToRealGeminiGuidance() throws Exception {
   var settings=new Properties();
   for(var path:List.of(Path.of("../.env"),Path.of(".env"))) if(Files.exists(path)) try(var reader=Files.newBufferedReader(path)){settings.load(reader);}

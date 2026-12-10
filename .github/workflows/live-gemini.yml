@@ -1,0 +1,50 @@
+name: Live Gemini Tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-gemini:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Require Gemini API key
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::Configure GEMINI_API_KEY in repository Actions secrets."
+            exit 1
+          fi
+
+      - name: Run live Gemini integration tests
+        working-directory: backend
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-2.5-flash
+        run: mvn -B -P live-gemini test
+
+      - name: Verify all expected live Gemini tests executed
+        if: always()
+        run: python3 scripts/check-live-gemini-test-reports.py
+
+      - name: Upload live Gemini test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-gemini-test-results
+          path: backend/target/surefire-reports/
+          if-no-files-found: warn

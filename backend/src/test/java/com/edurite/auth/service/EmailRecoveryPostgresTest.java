@@ -10,6 +10,7 @@ import jakarta.persistence.EntityManagerFactory;
 import javax.sql.DataSource;
 import java.util.*;
 import java.util.concurrent.*;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -37,16 +38,42 @@ import static org.assertj.core.api.Assertions.*;
 @ExtendWith(SpringExtension.class)
 @ContextConfiguration(classes = EmailRecoveryPostgresTest.Config.class)
 class EmailRecoveryPostgresTest {
+    private static String testDatabaseName;
+    private static String adminJdbcUrl;
+    private static String testDbUsername;
+    private static String testDbPassword;
+
+
+
+
     @Configuration
     @EnableTransactionManagement
     @EnableJpaRepositories(basePackageClasses = {UserRepository.class, EmailPasswordResetRepository.class},
         excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = com.edurite.auth.repository.SchoolPasswordResetOtpRepository.class))
     static class Config {
         @Bean DataSource dataSource() {
-            var source = new DriverManagerDataSource(System.getenv("RECOVERY_TEST_JDBC_URL"),
-                System.getenv().getOrDefault("RECOVERY_TEST_DB_USER", "recovery_qa"),
-                System.getenv().getOrDefault("RECOVERY_TEST_DB_PASSWORD", ""));
+            String jdbcUrl = System.getenv("RECOVERY_TEST_JDBC_URL");
+            String username = System.getenv().getOrDefault("RECOVERY_TEST_DB_USER", "recovery_qa");
+            String password = System.getenv().getOrDefault("RECOVERY_TEST_DB_PASSWORD", "");
+
+            int queryIndex = jdbcUrl.indexOf('?', jdbcUrl.lastIndexOf('/'));
+            String baseUrl = queryIndex >= 0 ? jdbcUrl.substring(0, queryIndex) : jdbcUrl;
+            String query = queryIndex >= 0 ? jdbcUrl.substring(queryIndex) : "";
+            int lastSlash = baseUrl.lastIndexOf('/');
+
+            testDatabaseName = "recovery_test_" + UUID.randomUUID().toString().replace("-", "");
+            adminJdbcUrl = baseUrl.substring(0, lastSlash + 1) + "postgres" + query;
+            testDbUsername = username;
+            testDbPassword = password;
+
+            // Create a fresh disposable database for entities mapped explicitly to public.
+            var adminSource = new DriverManagerDataSource(adminJdbcUrl, username, password);
+            new JdbcTemplate(adminSource).execute("CREATE DATABASE " + testDatabaseName);
+
+            String isolatedUrl = baseUrl.substring(0, lastSlash + 1) + testDatabaseName + query;
+            var source = new DriverManagerDataSource(isolatedUrl, username, password);
             var jdbc = new JdbcTemplate(source);
+
             jdbc.execute("""
                 CREATE TABLE users (
                     id UUID PRIMARY KEY, email VARCHAR(255) NOT NULL UNIQUE, phone_number VARCHAR(30), username VARCHAR(255),
@@ -57,10 +84,15 @@ class EmailRecoveryPostgresTest {
                     plan_type VARCHAR(255) NOT NULL, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL
                 )
                 """);
+
             jdbc.execute("CREATE TABLE roles (id UUID PRIMARY KEY, name VARCHAR(255) NOT NULL UNIQUE, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL)");
             jdbc.execute("CREATE TABLE user_roles (user_id UUID REFERENCES users(id), role_id UUID REFERENCES roles(id))");
-            new ResourceDatabasePopulator(new ClassPathResource("db/migration/V81__email_password_recovery.sql"),
-                new ClassPathResource("db/migration/V82__password_recovery_token_revocation.sql")).execute(source);
+
+            new ResourceDatabasePopulator(
+                new ClassPathResource("db/migration/V81__email_password_recovery.sql"),
+                new ClassPathResource("db/migration/V82__password_recovery_token_revocation.sql")
+            ).execute(source);
+
             return source;
         }
         @Bean LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource source) {
@@ -118,5 +150,19 @@ class EmailRecoveryPostgresTest {
         assertThat(resets.findByUserId(user.getId()).orElseThrow().getResetTokenHash()).isNull();
         assertThat(users.findById(user.getId()).orElseThrow().getTokenVersion()).isEqualTo(1);
         assertThat(users.findById(user.getId()).orElseThrow().getPhoneNumber()).isNull();
+    }
+
+    @AfterAll
+    static void dropIsolatedDatabase() {
+        if (testDatabaseName == null) {
+            return;
+        }
+
+        var adminSource = new DriverManagerDataSource(
+            adminJdbcUrl, testDbUsername, testDbPassword
+        );
+        new JdbcTemplate(adminSource).execute(
+            "DROP DATABASE IF EXISTS " + testDatabaseName + " WITH (FORCE)"
+        );
     }
 }

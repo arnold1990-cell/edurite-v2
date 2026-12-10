@@ -319,4 +319,4 @@ jobs:
           curl -fsSLO https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_checksums.txt
           sha256sum --check --ignore-missing actionlint_1.7.12_checksums.txt
           tar -xzf actionlint_1.7.12_linux_amd64.tar.gz actionlint
-          ./actionlint -shellcheck= -pyflakes= "$GITHUB_WORKSPACE/.github/workflows/ci.yml" "$GITHUB_WORKSPACE/.github/workflows/deploy.yml"
+          ./actionlint -shellcheck= -pyflakes= "$GITHUB_WORKSPACE/.github/workflows/ci.yml" "$GITHUB_WORKSPACE/.github/workflows/deploy.yml" "$GITHUB_WORKSPACE/.github/workflows/live-gemini.yml"

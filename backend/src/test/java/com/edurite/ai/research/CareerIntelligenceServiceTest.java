@@ -90,9 +90,30 @@ class CareerIntelligenceServiceTest {
         service.start(principal,request());assertThat(entered.await(3,TimeUnit.SECONDS)).isTrue();service.start(principal,request());
         verify(usage,times(1)).reserve(owner);verify(ai,times(1)).generateContent(any());release.countDown();verify(usage,timeout(3000)).finish(reservation,true);
     }
-    @Test void invalidProviderOutputReleasesReservationAndDoesNotEnterHistory() {
-        when(ai.generateContent(any())).thenReturn("{}");service.start(principal,request());verify(usage,timeout(3000)).finish(reservation,false);
-        assertThat(service.history(principal)).isEmpty();assertThat(service.status(principal,CareerIntelligenceService.Kind.ROADMAP,List.of()).path("status").asText()).isEqualTo("FAILED");
+    @Test void invalidProviderOutputReleasesReservationAndDoesNotEnterHistory() throws Exception {
+        when(ai.generateContent(any())).thenReturn("{}");
+        service.start(principal, request());
+
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        String status;
+
+        do {
+            status = service.status(
+                    principal,
+                    CareerIntelligenceService.Kind.ROADMAP,
+                    List.of()
+            ).path("status").asText();
+
+            if ("FAILED".equals(status)) {
+                break;
+            }
+
+            Thread.sleep(10);
+        } while (System.nanoTime() < deadline);
+
+        assertThat(status).isEqualTo("FAILED");
+        verify(usage, timeout(3000)).finish(reservation, false);
+        assertThat(service.history(principal)).isEmpty();
     }
     @Test void repairsMalformedProviderOutputOnceWithinTheSameReservation() {
         when(ai.generateContent(any())).thenReturn(valid.replace("Confirm requirements","94% match"),valid);
@@ -132,7 +153,7 @@ class CareerIntelligenceServiceTest {
         verifyNoInteractions(ai,usage);
     }
     @Test
-    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="EDURITE_LIVE_GEMINI",matches="true")
+    @Tag("live-gemini")
     void liveGeminiRoadmapPassesProductionValidation() throws Exception {
         var settings=new java.util.Properties();
         for(var path:List.of(java.nio.file.Path.of("../.env"),java.nio.file.Path.of(".env"))) if(java.nio.file.Files.exists(path)) try(var reader=java.nio.file.Files.newBufferedReader(path)){settings.load(reader);}
