@@ -33,6 +33,10 @@ def check(directory):
         counts = {key: int(root.get(key, "0")) for key in totals}
         for key, count in counts.items():
             totals[key] += count
+        if counts["skipped"]:
+            errors.append(
+                f"Unexpected skipped tests ({counts['skipped']}): {name}"
+            )
 
         for case in root.iter("testcase"):
             identity = (case.get("classname", name), case.get("name", ""))
